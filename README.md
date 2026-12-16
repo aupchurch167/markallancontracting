@@ -40,7 +40,8 @@ by the owner. All live in `lib/constants.ts` and are overridable from the Sanity
 | NAP | 3420 Oakcliff Rd, Suite 103, Atlanta, GA 30340 |
 | Hours | Mon–Fri 8am–5pm · Sat–Sun 9am–1pm |
 | CallRail | company `571875192`, swap `8a72377554f5e3b406a8` |
-| GA4 | `G-Z9YX6SX90M` |
+| Google Tag Manager | `GTM-NLNVWVWF` (snippet in the root layout; GA4 is not loaded directly) |
+| GA4 | `G-Z9YX6SX90M` — Google tag inside the GTM container, not a site-side gtag.js |
 | Brand palette | navy `#1B3A5C` + accent `#2E75B6` (owner: keep, don't match live Webflow charcoal) |
 | Trade Partners placement | main nav, once ungated (`FEATURES.tradePartnersPublished`) |
 | Homepage price/build claim | softened (no strict estimator = builder claim) |
@@ -102,15 +103,16 @@ gated until that content is real.
   a Sanity webhook at it (`?secret=$SANITY_REVALIDATE_SECRET`, projection in the
   route header) and publishing updates the affected pages in seconds, no
   redeploy. Refuses all requests until the secret env var is set.
-- **Conversion tracking** — `components/ConversionTracking.tsx` fires GA4 events
-  on every tap-to-call (`phone_call_click`) and lead-form submit
-  (`generate_lead`), via event delegation, sitewide. Mark either as a GA4 key
-  event to track the one thing that matters.
+- **Conversion tracking** — `components/ConversionTracking.tsx` pushes dataLayer
+  events on every tap-to-call (`phone_call_click`) and lead-form submit
+  (`generate_lead`), via event delegation, sitewide. The GTM container needs a
+  Custom Event trigger and a GA4 event tag for each name. Mark either as a GA4
+  key event to track the one thing that matters.
 - **Legal** — `/privacy` and `/terms`, written around the real stack (CallRail,
   GA4, contact form), linked in the footer. Have counsel review before launch.
 - **Security headers + CSP** — `next.config.mjs` `headers()` applies HSTS,
   nosniff, frame-options, referrer + permissions policy, and one pragmatic CSP
-  (locks script/connect/frame to self + GA4/CallRail/Sanity/Calendly; permissive
+  (locks script/connect/frame to self + GTM/GA4/Google Ads/CallRail/Sanity/Calendly; permissive
   on inline/eval so the embedded Studio still runs).
 - **Dynamic OG images** — `/api/og` renders a branded 1200×630 card per page;
   `pageMetadata` defaults every route's social card to it (title + eyebrow).

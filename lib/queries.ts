@@ -38,7 +38,6 @@ export async function getSiteSettings(): Promise<{
   email: string;
   callRailId: string;
   callRailResource: string;
-  ga4Id: string;
   raw: SiteSettings | null;
 }> {
   return {
@@ -47,7 +46,6 @@ export async function getSiteSettings(): Promise<{
     email: CONTACT.email,
     callRailId: TRACKING.callRailId,
     callRailResource: TRACKING.callRailResource,
-    ga4Id: TRACKING.ga4Id,
     raw: null,
   };
 }

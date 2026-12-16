@@ -48,8 +48,8 @@ export default function PrivacyPage() {
             <strong className="font-semibold text-ink">Usage information.</strong> Like
             most websites, we automatically collect standard analytics data (pages
             viewed, referring source, approximate location, device and browser)
-            through Google Analytics 4 and similar tools, using cookies and comparable
-            technologies.
+            through Google Tag Manager and Google Analytics 4, using cookies and
+            comparable technologies.
           </p>
 
           <h2 className="text-xl font-bold text-ink">How we use information</h2>

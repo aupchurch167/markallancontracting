@@ -17,13 +17,12 @@ const barlowCondensed = Barlow_Condensed({
   display: 'swap',
 });
 import { CallRail } from '@/components/CallRail';
-import { Analytics } from '@/components/Analytics';
+import { GoogleTagManager, GoogleTagManagerNoScript } from '@/components/GoogleTagManager';
 import { AttributionCapture } from '@/components/AttributionCapture';
 import { ConversionTracking } from '@/components/ConversionTracking';
 import { JsonLd } from '@/components/JsonLd';
-import { getSiteSettings } from '@/lib/queries';
 import { localBusinessSchema } from '@/lib/schema';
-import { SITE } from '@/lib/constants';
+import { CONTACT, SITE, TRACKING } from '@/lib/constants';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
@@ -60,27 +59,28 @@ export const viewport: Viewport = {
  * Root layout is intentionally chrome-free: html/body + sitewide tracking and
  * schema only. Header/footer live in the (site) route group so the /lp/*
  * campaign pages can render a locked, nav-free layout while still getting
- * CallRail DNI before first paint.
+ * Google Tag Manager and CallRail DNI in the initial HTML. The layout stays
+ * synchronous so those tags are in the server HTML instead of waiting on an
+ * async suspense boundary.
  */
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const settings = await getSiteSettings();
-
   return (
     <html lang="en" className={`${barlow.variable} ${barlowCondensed.variable}`}>
       <head>
+        <GoogleTagManager />
         <CallRail
-          callRailId={settings.callRailId}
-          resource={settings.callRailResource}
+          callRailId={TRACKING.callRailId}
+          resource={TRACKING.callRailResource}
         />
       </head>
       <body className="flex min-h-screen flex-col">
-        <JsonLd data={localBusinessSchema({ phone: settings.phone, email: settings.email })} />
+        <GoogleTagManagerNoScript />
+        <JsonLd data={localBusinessSchema({ phone: CONTACT.phone, email: CONTACT.email })} />
         {children}
-        <Analytics ga4Id={settings.ga4Id} />
         <AttributionCapture />
         <ConversionTracking />
       </body>
