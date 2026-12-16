@@ -179,7 +179,7 @@ const fallbackRedirects = [
  * Content Security Policy. One pragmatic policy for the whole site — permissive
  * on inline/eval (the embedded Sanity Studio and CallRail need it) but strict on
  * *where* things can load from: locks script/connect/frame to self + the known
- * third parties (GA4, CallRail, Sanity, Calendly), blocks framing and plugins,
+ * third parties (GTM, GA4, Google Ads, CallRail, Sanity, Calendly), blocks framing and plugins,
  * and pins base-uri/form-action. Meaningful hardening without breaking Studio.
  */
 const csp = [
@@ -188,12 +188,12 @@ const csp = [
   "object-src 'none'",
   "frame-ancestors 'self'",
   "form-action 'self' mailto:",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://cdn.callrail.com https://*.callrail.com https://www.google-analytics.com https://assets.calendly.com",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://cdn.callrail.com https://*.callrail.com https://assets.calendly.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.sanity.io wss://*.sanity.io https://www.google-analytics.com https://*.analytics.google.com https://*.google-analytics.com https://www.googletagmanager.com https://*.callrail.com https://calendly.com https://*.calendly.com",
-  "frame-src 'self' https://calendly.com https://*.calendly.com https://www.openstreetmap.org https://openstreetmap.org",
+  "connect-src 'self' https://*.sanity.io wss://*.sanity.io https://www.google-analytics.com https://*.analytics.google.com https://*.google-analytics.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://googleads.g.doubleclick.net https://www.googleadservices.com https://*.g.doubleclick.net https://pagead2.googlesyndication.com https://*.callrail.com https://calendly.com https://*.calendly.com",
+  "frame-src 'self' https://www.googletagmanager.com https://bid.g.doubleclick.net https://td.doubleclick.net https://calendly.com https://*.calendly.com https://www.openstreetmap.org https://openstreetmap.org",
   "media-src 'self' https:",
   "worker-src 'self' blob:",
 ].join('; ');

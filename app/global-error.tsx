@@ -1,11 +1,12 @@
 'use client';
 
+import { GoogleTagManager, GoogleTagManagerNoScript } from '@/components/GoogleTagManager';
 import { CONTACT, telHref } from '@/lib/constants';
 
 /**
  * Root error boundary — catches failures in the root layout itself, so it must
- * render its own <html>/<body>. Intentionally dependency-free and inline-styled
- * (the app's CSS may not have loaded) but on the print palette.
+ * render its own <html>/<body>, including the same Tag Manager snippet. Inline
+ * styles only: the app's CSS may not have loaded.
  */
 export default function GlobalError({
   error,
@@ -16,6 +17,9 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en">
+      <head>
+        <GoogleTagManager />
+      </head>
       <body
         style={{
           fontFamily: "'Helvetica Neue', Helvetica, Arial, sans-serif",
@@ -24,6 +28,7 @@ export default function GlobalError({
           color: '#5A2634',
         }}
       >
+        <GoogleTagManagerNoScript />
         <div style={{ maxWidth: 520, margin: '0 auto', padding: '96px 24px' }}>
           <div style={{ color: '#A98B62', fontWeight: 500, textTransform: 'uppercase', letterSpacing: 3, fontSize: 11 }}>
             Something broke

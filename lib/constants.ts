@@ -66,11 +66,13 @@ export const SOCIAL = [
  * Tracking IDs, verified from the live site. Public client-side IDs (not secrets).
  * Env vars override so staging can point elsewhere. CallRail DNI needs both the
  * company id and the per-account swap resource.
+ *
+ * Google Tag Manager (GTM-NLNVWVWF) is installed from lib/gtm.ts. GA4
+ * measurement ID G-Z9YX6SX90M is the Google tag inside that container.
  */
 export const TRACKING = {
   callRailId: process.env.NEXT_PUBLIC_CALLRAIL_ID || '571875192',
   callRailResource: process.env.NEXT_PUBLIC_CALLRAIL_SWAP || '8a72377554f5e3b406a8',
-  ga4Id: process.env.NEXT_PUBLIC_GA4_ID || 'G-Z9YX6SX90M',
 } as const;
 
 /**

@@ -26,7 +26,6 @@ export interface SiteSettings {
   gbpUrl?: string;
   callRailId?: string;
   callRailResource?: string;
-  ga4Id?: string;
 }
 
 export interface Service {
