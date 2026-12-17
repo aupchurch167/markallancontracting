@@ -1,67 +1,73 @@
 import {
-  FIRST_TOUCH_KEYS,
+  ATTR_COOKIE_NAME,
+  ATTR_STORAGE_KEY,
   FIRST_TOUCH_STORAGE_KEY,
-  type AttributionKey,
   emptyAttribution,
-  sanitizeAttribution,
+  readCookieValue,
+  resolveStoredAttribution,
+  touchRecord,
+  type Attribution,
+  type TouchRecord,
 } from './lead-attribution';
 
 /**
- * First-touch attribution for this tab. sessionStorage survives in-site
- * navigation and is cleared when the tab closes. No cookies and no
- * third-party scripts. `submitted_from` is intentionally not stored here —
- * that is the page the form is sent from, captured at submit time.
+ * 90-day first-party attribution. The cookie is the source of truth
+ * (`mac_attr`; Max-Age=7776000; Path=/; SameSite=Lax; Secure on HTTPS) and
+ * localStorage mirrors it for when the cookie is cleared. First-touch
+ * landing page, referrer, and first_touch_at are kept. A later visit with a
+ * fresh click ID or UTM updates those active values and last_touch_at.
  */
-export function captureFirstTouch(): Record<Exclude<AttributionKey, 'submitted_from'>, string> {
-  const blank = emptyAttribution();
-  const empty = {
-    utm_source: blank.utm_source,
-    utm_medium: blank.utm_medium,
-    utm_campaign: blank.utm_campaign,
-    utm_term: blank.utm_term,
-    utm_content: blank.utm_content,
-    gclid: blank.gclid,
-    fbclid: blank.fbclid,
-    landing_page: blank.landing_page,
-    referrer: blank.referrer,
-  };
+export function captureFirstTouch(): TouchRecord {
+  if (typeof window === 'undefined') return touchRecord(emptyAttribution());
 
-  if (typeof window === 'undefined') return empty;
-
+  let localRaw: string | null = null;
+  let legacyRaw: string | null = null;
   try {
-    const existing = sessionStorage.getItem(FIRST_TOUCH_STORAGE_KEY);
-    if (existing) {
-      const sanitized = sanitizeAttribution(JSON.parse(existing));
-      // A real snapshot always has the landing URL. Anything else is corrupt.
-      if (sanitized.landing_page) return pickFirstTouch(sanitized);
-    }
+    localRaw = localStorage.getItem(ATTR_STORAGE_KEY);
   } catch {
-    /* unreadable storage — capture again below */
+    /* private mode */
+  }
+  try {
+    legacyRaw = sessionStorage.getItem(FIRST_TOUCH_STORAGE_KEY);
+  } catch {
+    /* private mode */
   }
 
-  const params = new URLSearchParams(window.location.search);
-  const fresh = sanitizeAttribution({
-    utm_source: params.get('utm_source'),
-    utm_medium: params.get('utm_medium'),
-    utm_campaign: params.get('utm_campaign'),
-    utm_term: params.get('utm_term'),
-    utm_content: params.get('utm_content'),
-    gclid: params.get('gclid'),
-    fbclid: params.get('fbclid'),
-    landing_page: window.location.href,
+  const resolved = resolveStoredAttribution({
+    cookieRaw: readCookieValue(document.cookie, ATTR_COOKIE_NAME),
+    localRaw,
+    legacySessionRaw: legacyRaw,
+    search: window.location.search,
+    pageUrl: window.location.href,
     referrer: document.referrer,
+    nowIso: new Date().toISOString(),
+    secure: window.location.protocol === 'https:',
   });
-  const stored = pickFirstTouch(fresh);
+
   try {
-    sessionStorage.setItem(FIRST_TOUCH_STORAGE_KEY, JSON.stringify(stored));
+    document.cookie = resolved.cookie;
   } catch {
-    /* private mode / quota — the form still submits with whatever we have */
+    /* the localStorage mirror still holds the touch */
   }
-  return stored;
+  try {
+    localStorage.setItem(ATTR_STORAGE_KEY, resolved.storageJson);
+  } catch {
+    /* cookie may still have been set */
+  }
+  try {
+    sessionStorage.removeItem(FIRST_TOUCH_STORAGE_KEY);
+  } catch {
+    /* legacy key is only a migration source */
+  }
+  return touchRecord(resolved.attribution);
 }
 
-function pickFirstTouch(attribution: ReturnType<typeof sanitizeAttribution>) {
-  const out = {} as Record<Exclude<AttributionKey, 'submitted_from'>, string>;
-  for (const key of FIRST_TOUCH_KEYS) out[key] = attribution[key];
-  return out;
+/** Touch stored for this browser, plus the page the form is actually sent from. */
+export function attributionForSubmit(): Attribution {
+  const touch = captureFirstTouch();
+  return {
+    ...emptyAttribution(),
+    ...touch,
+    submitted_from: typeof window === 'undefined' ? '' : window.location.href,
+  };
 }

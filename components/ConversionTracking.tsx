@@ -1,49 +1,33 @@
 'use client';
 
 import { useEffect } from 'react';
-import { GENERATE_LEAD_EVENT, PHONE_CALL_CLICK_EVENT, pushDataLayerEvent } from '@/lib/datalayer';
+import { PHONE_CALL_CLICK_EVENT, pushDataLayerEvent } from '@/lib/datalayer';
 
 /**
- * Sitewide conversion events. The whole site's goal is phone calls, so every
- * tap-to-call click and every lead-form submit pushes a dataLayer event.
- * Rendered once in the root layout. Uses event delegation so the phone links
- * stay server components.
+ * Sitewide phone-call clicks. Lead conversions are not fired here: a
+ * `generate_lead` push happens only after POST /api/leads returns 200 with
+ * `ok: true` (see lib/submit-lead.ts). Firing on the button click counted
+ * visitors who never sent the form.
  *
- * These used to be sent with the direct GA4 helper, which only ran while that
- * snippet was on the page. They are dataLayer pushes now so the GTM container
- * can fire GA4 (and, if wanted, Ads) tags. Nothing reaches Google until the
- * container has a Custom Event trigger for each name below.
+ * Phone links stay server components; this listens for the click.
+ * The GTM container needs a Custom Event trigger for `phone_call_click`
+ * and for `generate_lead`. Nothing reaches GA4 until those tags exist.
  */
 export function ConversionTracking() {
   useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
       const link = target?.closest<HTMLAnchorElement>('a[href^="tel:"]');
-      if (link) {
-        pushDataLayerEvent(PHONE_CALL_CLICK_EVENT, {
-          link_url: link.getAttribute('href'),
-          link_text: link.textContent?.trim().slice(0, 80),
-          page_path: window.location.pathname,
-        });
-      }
-    };
-
-    const onSubmit = (e: SubmitEvent) => {
-      const form = e.target as HTMLElement | null;
-      if (form?.closest('[data-lead-form]')) {
-        pushDataLayerEvent(GENERATE_LEAD_EVENT, {
-          form_id: 'scope',
-          page_path: window.location.pathname,
-        });
-      }
+      if (!link) return;
+      pushDataLayerEvent(PHONE_CALL_CLICK_EVENT, {
+        link_url: link.getAttribute('href'),
+        link_text: link.textContent?.trim().slice(0, 80),
+        page_path: window.location.pathname,
+      });
     };
 
     document.addEventListener('click', onClick);
-    document.addEventListener('submit', onSubmit);
-    return () => {
-      document.removeEventListener('click', onClick);
-      document.removeEventListener('submit', onSubmit);
-    };
+    return () => document.removeEventListener('click', onClick);
   }, []);
 
   return null;

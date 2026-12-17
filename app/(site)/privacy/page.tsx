@@ -10,7 +10,7 @@ export const metadata: Metadata = pageMetadata({
   path: '/privacy',
 });
 
-const EFFECTIVE = 'July 25, 2026';
+const EFFECTIVE = 'December 17, 2026';
 
 export default function PrivacyPage() {
   const addr = CONTACT.address;
@@ -63,9 +63,12 @@ export default function PrivacyPage() {
           <h2 className="text-xl font-bold text-ink">Cookies & tracking</h2>
           <p>
             We use cookies and similar technologies for analytics and call
-            attribution. You can control cookies through your browser settings, and
-            you can opt out of Google Analytics using Google’s browser add-on.
-            Disabling cookies may affect how the site functions.
+            attribution. A first-party cookie (mac_attr) stores the ad click and
+            campaign parameters from your visit for up to 90 days, with a copy in
+            your browser’s local storage, so a later inquiry stays tied to the ad
+            that brought you here. You can control cookies through your browser
+            settings, and you can opt out of Google Analytics using Google’s browser
+            add-on. Disabling cookies may affect how the site functions.
           </p>
 
           <h2 className="text-xl font-bold text-ink">How we share information</h2>

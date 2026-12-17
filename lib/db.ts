@@ -228,6 +228,44 @@ CREATE TABLE IF NOT EXISTS reviews (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Every public form (homepage, /contact, /links) lands here before Coach is called,
+-- so a Coach or email outage cannot drop the lead. link_leads stays as the
+-- admin inbox mirror.
+CREATE TABLE IF NOT EXISTS web_leads (
+  id                 TEXT PRIMARY KEY,
+  form_source        TEXT NOT NULL,
+  name               TEXT,
+  email              TEXT,
+  phone              TEXT,
+  company            TEXT,
+  project_type       TEXT,
+  job_type           TEXT,
+  budget_range       TEXT,
+  timeline           TEXT,
+  message            TEXT,
+  lead_source        TEXT,
+  attribution        JSONB,
+  gclid              TEXT,
+  gbraid             TEXT,
+  wbraid             TEXT,
+  utm_source         TEXT,
+  utm_medium         TEXT,
+  utm_campaign       TEXT,
+  utm_term           TEXT,
+  utm_content        TEXT,
+  landing_page       TEXT,
+  referrer           TEXT,
+  first_touch_at     TIMESTAMPTZ,
+  last_touch_at      TIMESTAMPTZ,
+  coach_sync_status  TEXT NOT NULL DEFAULT 'pending',
+  coach_deal_id      TEXT,
+  coach_error        TEXT,
+  lead_date          TIMESTAMPTZ,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS web_leads_created_at_idx ON web_leads (created_at DESC);
+
 -- Forward-compatible column adds (CREATE TABLE IF NOT EXISTS won't alter existing tables).
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS card_quote TEXT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS gbp_post TEXT;

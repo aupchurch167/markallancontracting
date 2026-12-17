@@ -35,6 +35,7 @@ interface LinkLead {
   projectType: string;
   notes: string;
   status: string;
+  source?: string;
   leadSource?: string;
   attribution?: Attribution;
   createdAt: string;
@@ -773,7 +774,7 @@ function LeadsTab({ leads, reload, toast }: { leads: LinkLead[]; reload: () => P
       </div>
 
       {leads.length === 0 ? (
-        <Card className="p-6 text-sm text-faint">No leads yet. Submissions from the /links contact form land here.</Card>
+        <Card className="p-6 text-sm text-faint">No leads yet. Submissions from the website land here.</Card>
       ) : (
         <Card className="overflow-x-auto p-0">
           <table className="w-full text-sm">
@@ -828,6 +829,9 @@ function LeadsTab({ leads, reload, toast }: { leads: LinkLead[]; reload: () => P
                     <tr>
                       <td colSpan={7} className="bg-paper px-4 py-3 text-sm text-body">
                         <div>
+                          <span className="font-medium text-muted">Form:</span> {l.source || '—'}
+                        </div>
+                        <div className="mt-1">
                           <span className="font-medium text-muted">How they heard about us:</span>{' '}
                           {labelFor(l.leadSource || '') || '—'}
                           {l.leadSource ? <span className="text-faint"> ({l.leadSource})</span> : null}
@@ -855,8 +859,8 @@ function LeadsTab({ leads, reload, toast }: { leads: LinkLead[]; reload: () => P
         </Card>
       )}
       <p className="text-xs text-faint">
-        Leads are stored here and never lost. Email/SMS forwarding to hello@macont.com needs an email provider wired up (not yet
-        configured) — until then, check this tab or export the CSV.
+        Leads from the homepage, contact page, and /links are stored here. When Coach and Resend are configured, each one is also
+        synced into Coach and emailed to the office.
       </p>
     </div>
   );
