@@ -209,6 +209,13 @@ const SOURCE_LABEL: Record<FormSource, string> = {
   links: 'Links page',
 };
 
+/** Short form name for the notification subject. Body copy still uses SOURCE_LABEL. */
+const SUBJECT_FORM: Record<FormSource, string> = {
+  homepage: 'Homepage',
+  contact: 'Contact',
+  links: 'Links',
+};
+
 export function buildLeadEmail(
   lead: PersistedWebLead,
   coach: { synced: boolean; dealId: string | null; dealUrl: string | null },
@@ -285,7 +292,7 @@ export function buildLeadEmail(
 </body></html>`;
 
   return {
-    subject: `New ${SOURCE_LABEL[lead.form_source].toLowerCase()} lead: ${lead.name}`.slice(0, 180),
+    subject: `[MAC] NEW Lead — ${SUBJECT_FORM[lead.form_source]}: ${lead.name}`.slice(0, 180),
     text,
     html,
   };
