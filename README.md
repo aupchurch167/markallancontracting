@@ -103,11 +103,12 @@ gated until that content is real.
   a Sanity webhook at it (`?secret=$SANITY_REVALIDATE_SECRET`, projection in the
   route header) and publishing updates the affected pages in seconds, no
   redeploy. Refuses all requests until the secret env var is set.
-- **Conversion tracking** — `components/ConversionTracking.tsx` pushes dataLayer
-  events on every tap-to-call (`phone_call_click`) and lead-form submit
-  (`generate_lead`), via event delegation, sitewide. The GTM container needs a
-  Custom Event trigger and a GA4 event tag for each name. Mark either as a GA4
-  key event to track the one thing that matters.
+- **Conversion tracking** — `components/ConversionTracking.tsx` pushes
+  `phone_call_click` on every tap-to-call. `generate_lead` is pushed only after
+  `POST /api/leads` returns 200 with `ok: true` (homepage, `/contact`, and
+  `/links`), with `form_source`, `job_type`, `lead_id`, and enhanced-conversion
+  `user_data`. The GTM container (`GTM-NLNVWVWF`) needs a Custom Event trigger
+  and a GA4 event tag for each name. Mark either as a key event.
 - **Legal** — `/privacy` and `/terms`, written around the real stack (CallRail,
   GA4, contact form), linked in the footer. Have counsel review before launch.
 - **Security headers + CSP** — `next.config.mjs` `headers()` applies HSTS,
@@ -184,9 +185,12 @@ gated until that content is real.
   so changes go live immediately. `lib/homepage-media.ts` holds the shipped
   fallback photos and merges the singleton over them, so the page always renders
   even before the first edit. Editable in Studio too (🏠 Home Page).
+- **Website leads** — homepage, `/contact`, and `/links` post to `POST /api/leads`.
+  The lead is written to Postgres (`web_leads`) first, then forwarded to Coach
+  (`COACH_API_URL` + `COACH_WEB_LEAD_SECRET`) and emailed through Resend when
+  `RESEND_API_KEY` is set (`LEAD_NOTIFY_EMAIL`, default `hello@macont.com`).
+  Click IDs and UTMs live in the `mac_attr` cookie for 90 days.
 - **Deferred, need external setup:**
-  - Working scope form (owner wants leads in a CRM — needs to pick which; mailto
-    form + `data-lead-form` marker in place).
   - Sanity draft/preview (Presentation) — needs a viewer token; deferred to avoid
     half-wiring the static build before Sanity is live.
   - Sentry error reporting — needs a DSN; error boundaries already capture the UI.

@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { JobTypeField } from '@/components/JobTypeField';
 import { LeadFormFields } from '@/components/LeadFormFields';
-import { captureFirstTouch } from '@/lib/first-touch';
-import { ATTRIBUTION_FIELDS, type Attribution } from '@/lib/lead-attribution';
+import { attributionForSubmit } from '@/lib/first-touch';
+import { submitWebsiteLead } from '@/lib/submit-lead';
 import {
   PhoneCall,
   EnvelopeSimple,
@@ -140,55 +141,43 @@ export function SocialRow({ socials, shareUrl }: { socials: PublicSocial[]; shar
 export function ContactForm() {
   const [state, setState] = useState<'idle' | 'submitting' | 'sent' | 'error'>('idle');
   const [error, setError] = useState('');
+  const lock = useRef(false);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (lock.current) return;
     const fd = new FormData(e.currentTarget);
-    const touch = captureFirstTouch();
-    const attribution: Attribution = {
-      utm_source: touch.utm_source,
-      utm_medium: touch.utm_medium,
-      utm_campaign: touch.utm_campaign,
-      utm_term: touch.utm_term,
-      utm_content: touch.utm_content,
-      gclid: touch.gclid,
-      fbclid: touch.fbclid,
-      landing_page: touch.landing_page,
-      referrer: touch.referrer,
-      submitted_from: window.location.href,
+    const value = (name: string) => {
+      const raw = fd.get(name);
+      return typeof raw === 'string' ? raw : '';
     };
-    for (const field of ATTRIBUTION_FIELDS) {
-      if (field.key === 'submitted_from') continue;
-      const fromForm = fd.get(field.key);
-      if (typeof fromForm === 'string' && fromForm && !attribution[field.key]) attribution[field.key] = fromForm;
-    }
+    lock.current = true;
     setState('submitting');
     setError('');
     try {
-      const res = await fetch('/api/links/lead', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: fd.get('name'),
-          phone: fd.get('phone'),
-          projectType: fd.get('type'),
-          notes: fd.get('notes'),
-          company: fd.get('company'), // honeypot
-          leadSource: fd.get('leadSource'),
-          attribution,
-        }),
+      const result = await submitWebsiteLead({
+        form_source: 'links',
+        name: value('name'),
+        email: value('email'),
+        phone: value('phone'),
+        company: value('company'),
+        website: value('website'),
+        job_type: value('job_type'),
+        message: value('notes'),
+        leadSource: value('leadSource'),
+        attribution: attributionForSubmit(),
       });
-      if (res.status === 422) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(data.error || 'Tell us how you heard about us.');
+      if (result.outcome === 'error') {
+        setError(result.message);
         setState('error');
+        lock.current = false;
         return;
       }
-      if (!res.ok) throw new Error();
       setState('sent');
     } catch {
       setError("Something went wrong. Please call (404) 724-8709 and we'll take it from there.");
       setState('error');
+      lock.current = false;
     }
   }
 
@@ -206,22 +195,27 @@ export function ContactForm() {
   );
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
+    <form onSubmit={onSubmit} action="/api/leads" method="post" className="space-y-4">
+      <input type="hidden" name="form_source" value="links" />
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
           <Label>Name</Label>
-          <input name="name" type="text" required className={FIELD} />
+          <input name="name" type="text" required autoComplete="name" className={FIELD} />
         </label>
         <label className="block">
           <Label>Phone</Label>
-          <input name="phone" type="tel" required className={FIELD} />
+          <input name="phone" type="tel" required autoComplete="tel" className={FIELD} />
         </label>
       </div>
-      <LeadFormFields />
       <label className="block">
-        <Label>Project type</Label>
-        <input name="type" type="text" placeholder="Restaurant, retail, office, warehouse…" className={FIELD} />
+        <Label>Email (optional)</Label>
+        <input name="email" type="email" autoComplete="email" className={FIELD} />
       </label>
+      <LeadFormFields />
+      <JobTypeField
+        labelClassName="text-[13px] font-semibold uppercase tracking-[0.08em] text-muted"
+        selectClassName={FIELD}
+      />
       <label className="block">
         <Label>What needs doing</Label>
         <textarea name="notes" rows={3} placeholder="Address, square footage, target open date" className={`${FIELD} resize-y`} />
@@ -229,7 +223,7 @@ export function ContactForm() {
       {state === 'error' && (
         <p className="text-[14px] text-muted" role="alert">{error}</p>
       )}
-      <button type="submit" disabled={state === 'submitting'} className="btn-maroon w-full disabled:opacity-60">
+      <button type="submit" disabled={state === 'submitting'} aria-busy={state === 'submitting'} className="btn-maroon w-full disabled:opacity-60">
         {state === 'submitting' ? 'Sending…' : 'Send it over'}
       </button>
     </form>

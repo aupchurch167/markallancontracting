@@ -26,3 +26,39 @@ export function pushDataLayerEvent(
   host.dataLayer.push(payload);
   return payload;
 }
+
+export type LeadFormSource = 'homepage' | 'contact' | 'links';
+
+export interface GenerateLeadInput {
+  form_source: LeadFormSource;
+  job_type?: string;
+  lead_id: string;
+  email?: string;
+  phone_number?: string;
+  first_name?: string;
+  last_name?: string;
+}
+
+/** Enhanced-conversion payload. Empty values stay `undefined` so GTM can drop them. */
+export function buildGenerateLeadPayload(input: GenerateLeadInput): DataLayerObject {
+  return {
+    event: GENERATE_LEAD_EVENT,
+    form_source: input.form_source,
+    job_type: input.job_type || undefined,
+    lead_id: input.lead_id,
+    user_data: {
+      email: input.email || undefined,
+      phone_number: input.phone_number || undefined,
+      address: {
+        first_name: input.first_name || undefined,
+        last_name: input.last_name || undefined,
+      },
+    },
+  };
+}
+
+export function pushGenerateLead(input: GenerateLeadInput): DataLayerObject {
+  const payload = buildGenerateLeadPayload(input);
+  const { event, ...rest } = payload;
+  return pushDataLayerEvent(event, rest);
+}

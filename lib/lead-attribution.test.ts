@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  ATTR_MAX_AGE_SECONDS,
   ATTRIBUTION_FIELDS,
   LEAD_SOURCES,
+  attributionCookieHeader,
   cleanAttributionValue,
   evaluateLeadRequest,
   labelFor,
+  resolveStoredAttribution,
   sanitizeAttribution,
 } from './lead-attribution.ts';
 
@@ -130,5 +133,175 @@ describe('labelFor', () => {
     assert.equal(labelFor('outbound'), 'You reached out to me');
     assert.equal(labelFor('repeat_client'), "I'm a past client");
     assert.equal(labelFor('nope'), '');
+  });
+});
+
+describe('90-day attribution persistence', () => {
+  const now = '2026-01-01T00:00:00.000Z';
+  const later = '2026-02-01T00:00:00.000Z';
+  const landing =
+    'https://www.macont.com/?gclid=G1&gbraid=B1&wbraid=W1&utm_source=google&utm_medium=cpc&utm_campaign=spring&utm_term=gc&utm_content=ad1';
+
+  function firstVisit(secure: boolean) {
+    return resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: null,
+      legacySessionRaw: null,
+      search: '?gclid=G1&gbraid=B1&wbraid=W1&utm_source=google&utm_medium=cpc&utm_campaign=spring&utm_term=gc&utm_content=ad1',
+      pageUrl: landing,
+      referrer: 'https://www.google.com/',
+      nowIso: now,
+      secure,
+    });
+  }
+
+  it('stores click ids, UTMs, landing page, and referrer for 90 days', () => {
+    assert.equal(ATTR_MAX_AGE_SECONDS, 7776000);
+    const stored = firstVisit(true);
+    assert.equal(stored.attribution.gclid, 'G1');
+    assert.equal(stored.attribution.gbraid, 'B1');
+    assert.equal(stored.attribution.wbraid, 'W1');
+    assert.equal(stored.attribution.utm_source, 'google');
+    assert.equal(stored.attribution.utm_medium, 'cpc');
+    assert.equal(stored.attribution.utm_campaign, 'spring');
+    assert.equal(stored.attribution.utm_term, 'gc');
+    assert.equal(stored.attribution.utm_content, 'ad1');
+    assert.equal(stored.attribution.landing_page, landing);
+    assert.equal(stored.attribution.referrer, 'https://www.google.com/');
+    assert.equal(stored.attribution.first_touch_at, now);
+    assert.equal(stored.attribution.last_touch_at, now);
+    assert.match(stored.cookie, /^mac_attr=/);
+    assert.match(stored.cookie, /Max-Age=7776000/);
+    assert.match(stored.cookie, /Path=\//);
+    assert.match(stored.cookie, /SameSite=Lax/);
+    assert.match(stored.cookie, /Secure$/);
+    assert.equal(stored.cookie.includes('HttpOnly'), false);
+    assert.equal(stored.cookie.includes('Domain='), false);
+    assert.equal(attributionCookieHeader('{}', false).includes('Secure'), false);
+  });
+
+  it('keeps the first touch when the visitor returns without new campaign parameters', () => {
+    const stored = firstVisit(true);
+    const returned = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: stored.storageJson,
+      legacySessionRaw: null,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: 'https://www.macont.com/',
+      nowIso: later,
+      secure: true,
+    });
+    assert.equal(returned.attribution.landing_page, landing);
+    assert.equal(returned.attribution.referrer, 'https://www.google.com/');
+    assert.equal(returned.attribution.first_touch_at, now);
+    assert.equal(returned.attribution.last_touch_at, now);
+    assert.equal(returned.attribution.gclid, 'G1');
+    assert.equal(returned.attribution.gbraid, 'B1');
+    assert.equal(returned.attribution.wbraid, 'W1');
+    assert.equal(returned.attribution.utm_campaign, 'spring');
+  });
+
+  it('replaces click ids from a fresh ad click and preserves first-touch context', () => {
+    const stored = firstVisit(true);
+    const encoded = stored.cookie.slice('mac_attr='.length).split(';')[0];
+    const next = resolveStoredAttribution({
+      cookieRaw: encoded,
+      localRaw: null,
+      legacySessionRaw: null,
+      search: '?gclid=G2',
+      pageUrl: 'https://www.macont.com/?gclid=G2',
+      referrer: 'https://www.google.com/aclk',
+      nowIso: later,
+      secure: false,
+    });
+    assert.equal(next.attribution.gclid, 'G2');
+    assert.equal(next.attribution.gbraid, '');
+    assert.equal(next.attribution.wbraid, '');
+    assert.equal(next.attribution.utm_source, 'google');
+    assert.equal(next.attribution.utm_campaign, 'spring');
+    assert.equal(next.attribution.landing_page, landing);
+    assert.equal(next.attribution.referrer, 'https://www.google.com/');
+    assert.equal(next.attribution.first_touch_at, now);
+    assert.equal(next.attribution.last_touch_at, later);
+    assert.equal(next.cookie.includes('Secure'), false);
+  });
+
+  it('replaces the UTM set when a new campaign arrives and keeps the latest click id', () => {
+    const stored = firstVisit(false);
+    const withClick = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: stored.storageJson,
+      legacySessionRaw: null,
+      search: '?gclid=G2',
+      pageUrl: 'https://www.macont.com/?gclid=G2',
+      referrer: 'https://www.google.com/',
+      nowIso: later,
+      secure: true,
+    });
+    const next = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: withClick.storageJson,
+      legacySessionRaw: null,
+      search: '?utm_source=newsletter&utm_medium=email',
+      pageUrl: 'https://www.macont.com/?utm_source=newsletter&utm_medium=email',
+      referrer: '',
+      nowIso: '2026-03-01T00:00:00.000Z',
+      secure: true,
+    });
+    assert.equal(next.attribution.utm_source, 'newsletter');
+    assert.equal(next.attribution.utm_medium, 'email');
+    assert.equal(next.attribution.utm_campaign, '');
+    assert.equal(next.attribution.utm_term, '');
+    assert.equal(next.attribution.utm_content, '');
+    assert.equal(next.attribution.gclid, 'G2');
+    assert.equal(next.attribution.landing_page, landing);
+    assert.equal(next.attribution.first_touch_at, now);
+    assert.equal(next.attribution.last_touch_at, '2026-03-01T00:00:00.000Z');
+  });
+
+  it('does not refresh last_touch_at when the same click ids are still in the URL', () => {
+    const stored = firstVisit(true);
+    const encoded = stored.cookie.slice('mac_attr='.length).split(';')[0];
+    const again = resolveStoredAttribution({
+      cookieRaw: encoded,
+      localRaw: null,
+      legacySessionRaw: null,
+      search: '?gclid=G1&gbraid=B1&wbraid=W1&utm_source=google&utm_medium=cpc&utm_campaign=spring&utm_term=gc&utm_content=ad1',
+      pageUrl: landing,
+      referrer: 'https://www.google.com/',
+      nowIso: later,
+      secure: true,
+    });
+    assert.equal(again.attribution.first_touch_at, now);
+    assert.equal(again.attribution.last_touch_at, now);
+    assert.equal(again.attribution.gclid, 'G1');
+    assert.equal(again.attribution.gbraid, 'B1');
+    assert.equal(again.attribution.wbraid, 'W1');
+  });
+
+  it('restores a legacy session snapshot into the 90-day cookie', () => {
+    const legacy = JSON.stringify({
+      landing_page: 'https://www.macont.com/old',
+      referrer: 'https://www.bing.com/',
+      gclid: 'OLD',
+      utm_source: 'google',
+    });
+    const migrated = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: null,
+      legacySessionRaw: legacy,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: '',
+      nowIso: now,
+      secure: true,
+    });
+    assert.equal(migrated.attribution.landing_page, 'https://www.macont.com/old');
+    assert.equal(migrated.attribution.referrer, 'https://www.bing.com/');
+    assert.equal(migrated.attribution.gclid, 'OLD');
+    assert.equal(migrated.attribution.first_touch_at, now);
+    assert.match(migrated.cookie, /Max-Age=7776000/);
+    assert.match(migrated.cookie, /Secure$/);
   });
 });

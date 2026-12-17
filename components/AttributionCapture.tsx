@@ -4,8 +4,9 @@ import { useEffect } from 'react';
 import { captureFirstTouch } from '@/lib/first-touch';
 
 /**
- * Records first-touch campaign parameters on the first page of the browser
- * session. Later client navigations keep that snapshot. Renders nothing.
+ * Records campaign parameters into the 90-day first-party cookie on each full
+ * page load. Later client navigations keep that snapshot until a new click ID
+ * or UTM arrives. Renders nothing.
  */
 export function AttributionCapture() {
   useEffect(() => {

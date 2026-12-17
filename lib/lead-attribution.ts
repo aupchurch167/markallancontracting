@@ -1,9 +1,10 @@
 /**
- * Lead source + first-touch attribution shared by the public scope forms and
- * the /links contact form.
+ * Lead source, job type, and first-party attribution shared by the public
+ * scope forms and the /links contact form.
  *
  * Canonical keys are what we store and submit. Visitor-facing labels stay on
- * the <option> text. Nothing here talks to a CRM or an email provider.
+ * the <option> text. Click IDs and UTMs are captured in the browser
+ * (`mac_attr`, 90 days) and copied onto the lead at submit time.
  */
 
 export const LEAD_SOURCES = [
@@ -19,6 +20,21 @@ export type LeadSourceKey = (typeof LEAD_SOURCES)[number]['key'];
 
 export const LEAD_SOURCE_KEYS: readonly LeadSourceKey[] = LEAD_SOURCES.map((s) => s.key);
 
+/** Structured project types forwarded to Coach as `job_type`. */
+export const JOB_TYPES = [
+  { key: 'TI_office_retail', label: 'Office / Retail Build-Out (TI)' },
+  { key: 'warehouse_industrial', label: 'Warehouse / Industrial' },
+  { key: 'restaurant_food', label: 'Restaurant / Food Service' },
+  { key: 'insurance_fire_water', label: 'Insurance / Fire & Water Restoration' },
+  { key: 'small_commercial', label: 'Small Commercial / Other' },
+  { key: 'residential', label: 'Residential' },
+] as const;
+
+export type JobTypeKey = (typeof JOB_TYPES)[number]['key'];
+
+export const FORM_SOURCES = ['homepage', 'contact', 'links'] as const;
+export type FormSource = (typeof FORM_SOURCES)[number];
+
 /** Hidden-field / payload names. `submitted_from` is the page at submit time, not first touch. */
 export const ATTRIBUTION_FIELDS = [
   { key: 'utm_source', label: 'UTM source', max: 512 },
@@ -27,9 +43,13 @@ export const ATTRIBUTION_FIELDS = [
   { key: 'utm_term', label: 'UTM term', max: 512 },
   { key: 'utm_content', label: 'UTM content', max: 512 },
   { key: 'gclid', label: 'Google click ID', max: 512 },
+  { key: 'gbraid', label: 'Google gbraid', max: 512 },
+  { key: 'wbraid', label: 'Google wbraid', max: 512 },
   { key: 'fbclid', label: 'Facebook click ID', max: 512 },
   { key: 'landing_page', label: 'Landing page', max: 2048 },
   { key: 'referrer', label: 'Referrer', max: 2048 },
+  { key: 'first_touch_at', label: 'First touch', max: 64 },
+  { key: 'last_touch_at', label: 'Last touch', max: 64 },
   { key: 'submitted_from', label: 'Submitted from', max: 2048 },
 ] as const;
 
@@ -37,12 +57,23 @@ export type AttributionKey = (typeof ATTRIBUTION_FIELDS)[number]['key'];
 
 export type Attribution = Record<AttributionKey, string>;
 
-/** First-touch values persisted in sessionStorage. Excludes `submitted_from`. */
+/** Values persisted on the browser. Excludes `submitted_from` (captured at submit). */
 export const FIRST_TOUCH_KEYS = ATTRIBUTION_FIELDS.map((f) => f.key).filter(
   (key): key is Exclude<AttributionKey, 'submitted_from'> => key !== 'submitted_from',
 );
 
+export type TouchRecord = Record<Exclude<AttributionKey, 'submitted_from'>, string>;
+
+/** Previous sessionStorage key. Read once so an in-tab visit survives the cookie cutover. */
 export const FIRST_TOUCH_STORAGE_KEY = 'mac_first_touch';
+
+/** First-party cookie + localStorage key. 90 days. */
+export const ATTR_COOKIE_NAME = 'mac_attr';
+export const ATTR_STORAGE_KEY = 'mac_attr';
+export const ATTR_MAX_AGE_SECONDS = 60 * 60 * 24 * 90;
+
+export const CLICK_ID_KEYS = ['gclid', 'gbraid', 'wbraid'] as const satisfies readonly AttributionKey[];
+export const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const satisfies readonly AttributionKey[];
 
 /** Mailto body label so the office email shows the visitor wording next to the key. */
 export const HEARD_ABOUT_FIELD = 'How did you hear about us';
@@ -60,11 +91,38 @@ export function emptyAttribution(): Attribution {
     utm_term: '',
     utm_content: '',
     gclid: '',
+    gbraid: '',
+    wbraid: '',
     fbclid: '',
     landing_page: '',
     referrer: '',
+    first_touch_at: '',
+    last_touch_at: '',
     submitted_from: '',
   };
+}
+
+export function touchRecord(attribution: Attribution): TouchRecord {
+  const out = {} as TouchRecord;
+  for (const key of FIRST_TOUCH_KEYS) out[key] = attribution[key];
+  return out;
+}
+
+export function labelForJob(key: string): string {
+  return JOB_TYPES.find((job) => job.key === key)?.label ?? '';
+}
+
+/** Empty is allowed. An unknown non-empty value is rejected by the caller. */
+export function parseJobType(value: unknown): JobTypeKey | '' | null {
+  if (value == null) return '';
+  if (typeof value !== 'string') return null;
+  const key = value.trim();
+  if (!key) return '';
+  return JOB_TYPES.some((job) => job.key === key) ? (key as JobTypeKey) : null;
+}
+
+export function isFormSource(value: string): value is FormSource {
+  return (FORM_SOURCES as readonly string[]).includes(value);
 }
 
 export function labelFor(key: string): string {
@@ -132,4 +190,158 @@ export function evaluateLeadRequest(body: unknown): LeadDecision {
   const hasNested = !!nested && typeof nested === 'object' && !Array.isArray(nested);
   const attribution = sanitizeAttribution(hasNested ? nested : record);
   return { action: 'accept', leadSource, label: labelFor(leadSource), attribution };
+}
+
+function fieldMax(key: AttributionKey): number {
+  return ATTRIBUTION_FIELDS.find((field) => field.key === key)?.max ?? 512;
+}
+
+/**
+ * Keep the original landing page, referrer, and first_touch_at.
+ * A later visit that carries a click ID replaces gclid/gbraid/wbraid together
+ * (only the latest converting click should be sent to Google Ads). A later
+ * visit that carries any UTM replaces the UTM set. Either update refreshes
+ * last_touch_at. A return visit with neither leaves the stored touch alone.
+ */
+export function mergeTouchAttribution(previous: Attribution | null, visit: Attribution, nowIso: string): Attribution {
+  const now = cleanAttributionValue(nowIso, fieldMax('first_touch_at'));
+  if (!previous) {
+    return {
+      ...emptyAttribution(),
+      utm_source: visit.utm_source,
+      utm_medium: visit.utm_medium,
+      utm_campaign: visit.utm_campaign,
+      utm_term: visit.utm_term,
+      utm_content: visit.utm_content,
+      gclid: visit.gclid,
+      gbraid: visit.gbraid,
+      wbraid: visit.wbraid,
+      fbclid: visit.fbclid,
+      landing_page: visit.landing_page,
+      referrer: visit.referrer,
+      first_touch_at: now,
+      last_touch_at: now,
+    };
+  }
+
+  const next: Attribution = { ...previous, submitted_from: '' };
+  if (!next.landing_page) next.landing_page = visit.landing_page;
+  if (!next.referrer) next.referrer = visit.referrer;
+
+  let touched = false;
+  // The landing URL still carries the click that was just stored. Re-reading it
+  // (a second effect run, or the form submit on that same page) is not a new visit.
+  if (CLICK_ID_KEYS.some((key) => visit[key]) && CLICK_ID_KEYS.some((key) => next[key] !== visit[key])) {
+    for (const key of CLICK_ID_KEYS) next[key] = visit[key];
+    touched = true;
+  }
+  if (UTM_KEYS.some((key) => visit[key]) && UTM_KEYS.some((key) => next[key] !== visit[key])) {
+    for (const key of UTM_KEYS) next[key] = visit[key];
+    touched = true;
+  }
+  if (visit.fbclid && next.fbclid !== visit.fbclid) {
+    next.fbclid = visit.fbclid;
+    touched = true;
+  }
+
+  if (!next.first_touch_at) next.first_touch_at = now;
+  if (touched) next.last_touch_at = now;
+  else if (!next.last_touch_at) next.last_touch_at = next.first_touch_at;
+  return next;
+}
+
+/** Cookie values read from `document.cookie` are already decoded. A raw Set-Cookie value is not. */
+export function decodeCookieJson(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) return trimmed;
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+export function readCookieValue(cookieHeader: string, name: string): string | null {
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+export function parseStoredAttribution(raw: string | null): Attribution | null {
+  const text = decodeCookieJson(raw);
+  if (!text) return null;
+  try {
+    const parsed = sanitizeAttribution(JSON.parse(text));
+    const meaningful =
+      parsed.landing_page ||
+      parsed.first_touch_at ||
+      parsed.gclid ||
+      parsed.gbraid ||
+      parsed.wbraid ||
+      parsed.fbclid ||
+      parsed.utm_source ||
+      parsed.utm_medium ||
+      parsed.utm_campaign ||
+      parsed.utm_term ||
+      parsed.utm_content ||
+      parsed.referrer;
+    return meaningful ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function attributionCookieHeader(json: string, secure: boolean): string {
+  const parts = [
+    `${ATTR_COOKIE_NAME}=${encodeURIComponent(json)}`,
+    `Max-Age=${ATTR_MAX_AGE_SECONDS}`,
+    'Path=/',
+    'SameSite=Lax',
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function resolveStoredAttribution(input: {
+  cookieRaw: string | null;
+  localRaw: string | null;
+  legacySessionRaw: string | null;
+  search: string;
+  pageUrl: string;
+  referrer: string;
+  nowIso: string;
+  secure: boolean;
+}): { attribution: Attribution; cookie: string; storageJson: string } {
+  const previous =
+    parseStoredAttribution(input.cookieRaw) ||
+    parseStoredAttribution(input.localRaw) ||
+    parseStoredAttribution(input.legacySessionRaw);
+
+  const params = new URLSearchParams(input.search.startsWith('?') ? input.search.slice(1) : input.search);
+  const visit = sanitizeAttribution({
+    utm_source: params.get('utm_source'),
+    utm_medium: params.get('utm_medium'),
+    utm_campaign: params.get('utm_campaign'),
+    utm_term: params.get('utm_term'),
+    utm_content: params.get('utm_content'),
+    gclid: params.get('gclid'),
+    gbraid: params.get('gbraid'),
+    wbraid: params.get('wbraid'),
+    fbclid: params.get('fbclid'),
+    landing_page: input.pageUrl,
+    referrer: input.referrer,
+  });
+  const attribution = mergeTouchAttribution(previous, visit, input.nowIso);
+  const storageJson = JSON.stringify(touchRecord(attribution));
+  return {
+    attribution,
+    storageJson,
+    cookie: attributionCookieHeader(storageJson, input.secure),
+  };
 }

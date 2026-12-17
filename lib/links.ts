@@ -373,6 +373,7 @@ function safeJson(value: string): unknown {
 }
 
 export async function createLead(input: {
+  id?: string;
   name: string;
   phone: string;
   projectType?: string;
@@ -382,7 +383,7 @@ export async function createLead(input: {
   attribution: Attribution;
 }): Promise<string> {
   await ensureSchema();
-  const id = randomUUID();
+  const id = input.id || randomUUID();
   await query(
     `INSERT INTO link_leads (id, name, phone, project_type, notes, status, source, lead_source, attribution)
      VALUES ($1,$2,$3,$4,$5,'New',$6,$7,$8::jsonb)`,

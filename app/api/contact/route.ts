@@ -1,35 +1,12 @@
-import { NextResponse } from 'next/server';
-import { evaluateLeadRequest } from '@/lib/lead-attribution';
+import { handleLeadPost } from '@/lib/lead-handler';
 
 export const runtime = 'nodejs';
 
 /**
- * Validation gate for the public scope forms (homepage and /contact).
- *
- * Those forms still submit with mailto: to the site email (hello@macont.com).
- * There is no Resend/SMTP/Formspree provider and no CRM webhook, so this route
- * does not send mail and does not store the lead. It checks leadSource, drops
- * the honeypot, and returns length-limited attribution for the mailto body.
+ * Same intake as POST /api/leads, with form_source defaulting to contact.
+ * A cached page that still posts only the lead-source gate gets the old
+ * validation response so its mailto fallback can finish.
  */
 export async function POST(req: Request) {
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'Bad request.' }, { status: 400 });
-  }
-
-  const decision = evaluateLeadRequest(body);
-  if (decision.action === 'drop') {
-    return NextResponse.json({ ok: true, dropped: true });
-  }
-  if (decision.action === 'reject') {
-    return NextResponse.json({ error: decision.error }, { status: 422 });
-  }
-  return NextResponse.json({
-    ok: true,
-    leadSource: decision.leadSource,
-    label: decision.label,
-    attribution: decision.attribution,
-  });
+  return handleLeadPost(req, { defaultFormSource: 'contact', legacyGate: true });
 }

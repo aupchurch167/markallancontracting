@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   GENERATE_LEAD_EVENT,
   PHONE_CALL_CLICK_EVENT,
+  buildGenerateLeadPayload,
   pushDataLayerEvent,
   type DataLayerObject,
 } from './datalayer.ts';
@@ -104,5 +105,46 @@ describe('dataLayer conversion events', () => {
     });
     assert.equal(existing.length, 3);
     delete host.dataLayer;
+  });
+
+  it('builds the enhanced-conversion payload and does not fire generate_lead from the click listener', () => {
+    assert.deepEqual(
+      buildGenerateLeadPayload({
+        form_source: 'homepage',
+        job_type: 'residential',
+        lead_id: 'lead-1',
+        email: 'ada@example.com',
+        phone_number: '+14047248709',
+        first_name: 'Ada',
+        last_name: 'Lovelace',
+      }),
+      {
+        event: 'generate_lead',
+        form_source: 'homepage',
+        job_type: 'residential',
+        lead_id: 'lead-1',
+        user_data: {
+          email: 'ada@example.com',
+          phone_number: '+14047248709',
+          address: { first_name: 'Ada', last_name: 'Lovelace' },
+        },
+      },
+    );
+
+    const tracking = read('components/ConversionTracking.tsx');
+    assert.equal(tracking.includes('pushGenerateLead'), false);
+    assert.equal(tracking.includes('GENERATE_LEAD_EVENT'), false);
+    assert.doesNotMatch(tracking, /pushDataLayerEvent\(\s*['"]generate_lead/);
+    assert.equal(tracking.includes('data-lead-form'), false);
+    assert.match(tracking, /PHONE_CALL_CLICK_EVENT/);
+    assert.match(read('components/CallRail.tsx'), /swap\.js/);
+    assert.match(read('components/GoogleTagManager.tsx'), /gtmHeadScript/);
+    assert.match(read('app/layout.tsx'), /<CallRail/);
+    assert.match(read('app/layout.tsx'), /<GoogleTagManager \/>/);
+    assert.doesNotMatch(read('app/(site)/page.tsx'), /action=\{`mailto:/);
+    assert.doesNotMatch(read('app/(site)/contact/page.tsx'), /action=\{`mailto:/);
+    assert.doesNotMatch(read('components/LeadFormFields.tsx'), /mailto:/);
+    assert.match(read('lib/submit-lead.ts'), /decideLeadTracking/);
+    assert.match(read('lib/submit-lead.ts'), /pushGenerateLead/);
   });
 });

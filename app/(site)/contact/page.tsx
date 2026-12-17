@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { getSiteSettings } from '@/lib/queries';
 import { GoogleReviews } from '@/components/GoogleReviews';
-import { LeadFormFields } from '@/components/LeadFormFields';
+import { ScopeLeadForm } from '@/components/ScopeLeadForm';
 import { SITE, CONTACT, telHref } from '@/lib/constants';
 import { pageMetadata } from '@/lib/seo';
 
@@ -74,38 +74,13 @@ export default async function ContactPage() {
         </div>
 
         {/* Right — form card */}
-        <form
-          className="flex flex-col gap-[18px] border border-hairline bg-[#FFFFFF] p-10 shadow-[0_16px_40px_rgba(29,21,23,0.06)]"
-          action={`mailto:${email}`}
-          method="post"
-          encType="text/plain"
-          data-lead-form
-        >
-          <div className="font-display text-[26px] font-semibold uppercase text-ink">Send it over</div>
-          <div className="grid gap-[18px] sm:grid-cols-2">
-            <label className="flex flex-col gap-1.5">
-              <span className="field-label">Name</span>
-              <input name="name" type="text" required className="field-input" />
-            </label>
-            <label className="flex flex-col gap-1.5">
-              <span className="field-label">Phone</span>
-              <input name="phone" type="tel" className="field-input" />
-            </label>
-          </div>
-          <label className="flex flex-col gap-1.5">
-            <span className="field-label">Email</span>
-            <input name="email" type="email" required className="field-input" />
-          </label>
-          <LeadFormFields />
-          <label className="flex flex-col gap-1.5">
-            <span className="field-label">What&apos;s the project?</span>
-            <textarea name="scope" rows={6} required placeholder="Space, location, rough timeline" className="field-input resize-y" />
-          </label>
-          <button type="submit" className="btn-maroon w-full">
-            Send it over
-          </button>
-          <div className="text-center text-[13px] text-faint">Response within one business day.</div>
-        </form>
+        <ScopeLeadForm
+          source="contact"
+          variant="light"
+          messageRequired
+          showHeading
+          footnote="Response within one business day."
+        />
       </div>
     </div>
     <GoogleReviews />
