@@ -72,7 +72,52 @@ describe('Google Tag Manager snippet', () => {
     assert.match(csp, /frame-src[^"]*https:\/\/www\.googletagmanager\.com/);
     assert.match(csp, /script-src[^"]*https:\/\/www\.googletagmanager\.com/);
   });
+
+  it('allows GA4 and Google Ads collection hosts that a wildcard does not cover', () => {
+    const source = read('next.config.mjs');
+    const connect = cspSources(source, 'connect-src');
+    const script = cspSources(source, 'script-src');
+    const img = cspSources(source, 'img-src');
+
+    for (const host of [
+      'https://analytics.google.com',
+      'https://*.analytics.google.com',
+      'https://ad.doubleclick.net',
+      'https://*.doubleclick.net',
+      'https://*.g.doubleclick.net',
+      'https://www.google.com',
+      'https://www.googleadservices.com',
+      'https://googleads.g.doubleclick.net',
+      'https://*.google-analytics.com',
+      'https://*.googletagmanager.com',
+      'https://www.google-analytics.com',
+      'https://www.googletagmanager.com',
+    ]) {
+      assert.equal(connect.includes(host), true, `connect-src missing ${host}`);
+    }
+
+    for (const host of [
+      'https://www.google.com',
+      'https://www.googleadservices.com',
+      'https://googleads.g.doubleclick.net',
+      'https://*.google-analytics.com',
+      'https://*.googletagmanager.com',
+      'https://www.google-analytics.com',
+      'https://www.googletagmanager.com',
+    ]) {
+      assert.equal(script.includes(host), true, `script-src missing ${host}`);
+    }
+
+    // img-src https: covers the Ads and GA4 pixels on those same hosts.
+    assert.equal(img.includes('https:'), true);
+  });
 });
+
+function cspSources(source: string, directive: string): string[] {
+  const match = source.match(new RegExp(`"${directive} ([^"]*)"`));
+  assert.ok(match, `${directive} directive`);
+  return match![1].split(/\s+/);
+}
 
 describe('dataLayer conversion events', () => {
   it('pushes phone and lead events with stable names and does not replace an existing dataLayer', () => {

@@ -238,6 +238,41 @@ describe('POST /api/leads intake', () => {
     assert.match(emailBody.text, /Office \/ Retail Build-Out \(TI\)/);
   });
 
+  it('truncates long click ids and urls to Coach limits without rejecting the lead', async () => {
+    const { deps, calls, saved } = harness();
+    const result = await ingestWebLead(
+      validBody({
+        attribution: {
+          gclid: 'g'.repeat(800),
+          gbraid: 'b'.repeat(800),
+          wbraid: 'w'.repeat(800),
+          landing_page: 'https://www.macont.com/' + 'l'.repeat(4000),
+          referrer: 'https://www.google.com/' + 'r'.repeat(4000),
+          first_touch_at: '2026-03-01T00:00:00.000Z',
+          last_touch_at: '2026-04-01T00:00:00.000Z',
+        },
+      }),
+      deps,
+    );
+    assert.equal(result.status, 200);
+    assert.equal(result.body.ok, true);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].attribution.gclid, 'g'.repeat(512));
+    assert.equal(saved[0].attribution.gbraid, 'b'.repeat(512));
+    assert.equal(saved[0].attribution.wbraid, 'w'.repeat(512));
+    assert.equal(saved[0].attribution.landing_page.length, 2000);
+    assert.equal(saved[0].attribution.referrer.length, 2000);
+
+    const coach = calls.find((call) => call.url === 'https://coach.macont.com/api/leads/web');
+    assert.ok(coach);
+    const payload = JSON.parse(String(coach.init.body));
+    assert.equal(payload.attribution.gclid.length, 512);
+    assert.equal(payload.attribution.gbraid.length, 512);
+    assert.equal(payload.attribution.wbraid.length, 512);
+    assert.equal(payload.attribution.landing_page.length, 2000);
+    assert.equal(payload.attribution.referrer.length, 2000);
+  });
+
   it('drops a honeypot without saving, syncing, or emailing', async () => {
     const { deps, calls, saved } = harness();
     const result = await ingestWebLead(validBody({ website: 'https://spam.example' }), deps);

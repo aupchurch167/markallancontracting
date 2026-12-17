@@ -188,11 +188,14 @@ const csp = [
   "object-src 'none'",
   "frame-ancestors 'self'",
   "form-action 'self' mailto:",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://cdn.callrail.com https://*.callrail.com https://assets.calendly.com",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://*.googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://*.google-analytics.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://cdn.callrail.com https://*.callrail.com https://assets.calendly.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.sanity.io wss://*.sanity.io https://www.google-analytics.com https://*.analytics.google.com https://*.google-analytics.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://googleads.g.doubleclick.net https://www.googleadservices.com https://*.g.doubleclick.net https://pagead2.googlesyndication.com https://*.callrail.com https://calendly.com https://*.calendly.com",
+  // A host wildcard does not match the bare host: `*.analytics.google.com` allows
+  // `region1.analytics.google.com` and still blocks `analytics.google.com`. GA4
+  // posts to that bare host, and Google Ads posts to `ad.doubleclick.net`.
+  "connect-src 'self' https://*.sanity.io wss://*.sanity.io https://www.google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com https://www.google.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://ad.doubleclick.net https://*.doubleclick.net https://*.g.doubleclick.net https://pagead2.googlesyndication.com https://*.callrail.com https://calendly.com https://*.calendly.com",
   "frame-src 'self' https://www.googletagmanager.com https://bid.g.doubleclick.net https://td.doubleclick.net https://calendly.com https://*.calendly.com https://www.openstreetmap.org https://openstreetmap.org",
   "media-src 'self' https:",
   "worker-src 'self' blob:",

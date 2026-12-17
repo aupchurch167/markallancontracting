@@ -35,6 +35,13 @@ export type JobTypeKey = (typeof JOB_TYPES)[number]['key'];
 export const FORM_SOURCES = ['homepage', 'contact', 'links'] as const;
 export type FormSource = (typeof FORM_SOURCES)[number];
 
+/**
+ * Coach stores click IDs at 512 characters and landing/referrer URLs at 2000.
+ * Longer values are truncated on the way in. A lead is never rejected for length.
+ */
+export const CLICK_ID_MAX = 512;
+export const URL_MAX = 2000;
+
 /** Hidden-field / payload names. `submitted_from` is the page at submit time, not first touch. */
 export const ATTRIBUTION_FIELDS = [
   { key: 'utm_source', label: 'UTM source', max: 512 },
@@ -42,15 +49,15 @@ export const ATTRIBUTION_FIELDS = [
   { key: 'utm_campaign', label: 'UTM campaign', max: 512 },
   { key: 'utm_term', label: 'UTM term', max: 512 },
   { key: 'utm_content', label: 'UTM content', max: 512 },
-  { key: 'gclid', label: 'Google click ID', max: 512 },
-  { key: 'gbraid', label: 'Google gbraid', max: 512 },
-  { key: 'wbraid', label: 'Google wbraid', max: 512 },
+  { key: 'gclid', label: 'Google click ID', max: CLICK_ID_MAX },
+  { key: 'gbraid', label: 'Google gbraid', max: CLICK_ID_MAX },
+  { key: 'wbraid', label: 'Google wbraid', max: CLICK_ID_MAX },
   { key: 'fbclid', label: 'Facebook click ID', max: 512 },
-  { key: 'landing_page', label: 'Landing page', max: 2048 },
-  { key: 'referrer', label: 'Referrer', max: 2048 },
+  { key: 'landing_page', label: 'Landing page', max: URL_MAX },
+  { key: 'referrer', label: 'Referrer', max: URL_MAX },
   { key: 'first_touch_at', label: 'First touch', max: 64 },
   { key: 'last_touch_at', label: 'Last touch', max: 64 },
-  { key: 'submitted_from', label: 'Submitted from', max: 2048 },
+  { key: 'submitted_from', label: 'Submitted from', max: URL_MAX },
 ] as const;
 
 export type AttributionKey = (typeof ATTRIBUTION_FIELDS)[number]['key'];
@@ -71,6 +78,8 @@ export const FIRST_TOUCH_STORAGE_KEY = 'mac_first_touch';
 export const ATTR_COOKIE_NAME = 'mac_attr';
 export const ATTR_STORAGE_KEY = 'mac_attr';
 export const ATTR_MAX_AGE_SECONDS = 60 * 60 * 24 * 90;
+/** Same window as the cookie. localStorage has no expiry of its own, so callers check this. */
+export const ATTR_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 export const CLICK_ID_KEYS = ['gclid', 'gbraid', 'wbraid'] as const satisfies readonly AttributionKey[];
 export const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const satisfies readonly AttributionKey[];
@@ -308,6 +317,20 @@ export function attributionCookieHeader(json: string, secure: boolean): string {
   return parts.join('; ');
 }
 
+/**
+ * localStorage outlives the 90-day cookie. Age is last_touch_at, or
+ * first_touch_at when the last touch was never recorded. A touch that is
+ * 90 days old or older is expired and must not be copied into a new cookie.
+ */
+export function storedTouchExpired(attribution: Attribution, nowIso: string): boolean {
+  const stamp = attribution.last_touch_at || attribution.first_touch_at;
+  if (!stamp) return false;
+  const touchedMs = Date.parse(stamp);
+  const nowMs = Date.parse(nowIso);
+  if (!Number.isFinite(touchedMs) || !Number.isFinite(nowMs)) return false;
+  return nowMs - touchedMs >= ATTR_TTL_MS;
+}
+
 export function resolveStoredAttribution(input: {
   cookieRaw: string | null;
   localRaw: string | null;
@@ -317,10 +340,14 @@ export function resolveStoredAttribution(input: {
   referrer: string;
   nowIso: string;
   secure: boolean;
-}): { attribution: Attribution; cookie: string; storageJson: string } {
+}): { attribution: Attribution; cookie: string; storageJson: string; discardedLocal: boolean } {
+  const fromCookie = parseStoredAttribution(input.cookieRaw);
+  const fromLocal = parseStoredAttribution(input.localRaw);
+  // Only the localStorage fallback is age-checked. A live cookie is still inside its Max-Age.
+  const discardedLocal = !fromCookie && !!fromLocal && storedTouchExpired(fromLocal, input.nowIso);
   const previous =
-    parseStoredAttribution(input.cookieRaw) ||
-    parseStoredAttribution(input.localRaw) ||
+    fromCookie ||
+    (discardedLocal ? null : fromLocal) ||
     parseStoredAttribution(input.legacySessionRaw);
 
   const params = new URLSearchParams(input.search.startsWith('?') ? input.search.slice(1) : input.search);
@@ -342,6 +369,7 @@ export function resolveStoredAttribution(input: {
   return {
     attribution,
     storageJson,
+    discardedLocal,
     cookie: attributionCookieHeader(storageJson, input.secure),
   };
 }
