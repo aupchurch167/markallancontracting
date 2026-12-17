@@ -13,7 +13,8 @@ import {
 /**
  * 90-day first-party attribution. The cookie is the source of truth
  * (`mac_attr`; Max-Age=7776000; Path=/; SameSite=Lax; Secure on HTTPS) and
- * localStorage mirrors it for when the cookie is cleared. First-touch
+ * localStorage mirrors it until that same 90-day window has passed. An older
+ * mirror is removed and is not written back into a cookie. First-touch
  * landing page, referrer, and first_touch_at are kept. A later visit with a
  * fresh click ID or UTM updates those active values and last_touch_at.
  */
@@ -48,6 +49,13 @@ export function captureFirstTouch(): TouchRecord {
     document.cookie = resolved.cookie;
   } catch {
     /* the localStorage mirror still holds the touch */
+  }
+  if (resolved.discardedLocal) {
+    try {
+      localStorage.removeItem(ATTR_STORAGE_KEY);
+    } catch {
+      /* private mode */
+    }
   }
   try {
     localStorage.setItem(ATTR_STORAGE_KEY, resolved.storageJson);

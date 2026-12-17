@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   ATTR_MAX_AGE_SECONDS,
+  ATTR_TTL_MS,
   ATTRIBUTION_FIELDS,
+  CLICK_ID_MAX,
   LEAD_SOURCES,
+  URL_MAX,
   attributionCookieHeader,
   cleanAttributionValue,
   evaluateLeadRequest,
@@ -126,6 +129,38 @@ describe('sanitizeAttribution', () => {
     assert.equal(attribution.landing_page.length, urlMax);
     assert.equal(attribution.utm_source.length, 0);
   });
+
+  it('truncates click ids to 512 and urls to 2000 and still accepts the lead', () => {
+    assert.equal(CLICK_ID_MAX, 512);
+    assert.equal(URL_MAX, 2000);
+    assert.equal(ATTRIBUTION_FIELDS.find((field) => field.key === 'gclid')!.max, 512);
+    assert.equal(ATTRIBUTION_FIELDS.find((field) => field.key === 'gbraid')!.max, 512);
+    assert.equal(ATTRIBUTION_FIELDS.find((field) => field.key === 'wbraid')!.max, 512);
+    assert.equal(ATTRIBUTION_FIELDS.find((field) => field.key === 'landing_page')!.max, 2000);
+    assert.equal(ATTRIBUTION_FIELDS.find((field) => field.key === 'referrer')!.max, 2000);
+
+    const decision = evaluateLeadRequest({
+      leadSource: 'web_form',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      attribution: {
+        gclid: 'g'.repeat(800),
+        gbraid: 'b'.repeat(800),
+        wbraid: 'w'.repeat(800),
+        landing_page: 'https://www.macont.com/' + 'l'.repeat(4000),
+        referrer: 'https://www.google.com/' + 'r'.repeat(4000),
+      },
+    });
+    assert.equal(decision.action, 'accept');
+    if (decision.action !== 'accept') return;
+    assert.equal(decision.attribution.gclid, 'g'.repeat(512));
+    assert.equal(decision.attribution.gbraid, 'b'.repeat(512));
+    assert.equal(decision.attribution.wbraid, 'w'.repeat(512));
+    assert.equal(decision.attribution.landing_page.length, 2000);
+    assert.equal(decision.attribution.referrer.length, 2000);
+    assert.equal(decision.attribution.landing_page.startsWith('https://www.macont.com/'), true);
+    assert.equal(decision.attribution.referrer.startsWith('https://www.google.com/'), true);
+  });
 });
 
 describe('labelFor', () => {
@@ -135,6 +170,10 @@ describe('labelFor', () => {
     assert.equal(labelFor('nope'), '');
   });
 });
+
+function cookiePayload(cookie: string): string {
+  return decodeURIComponent(cookie.slice('mac_attr='.length).split(';')[0]);
+}
 
 describe('90-day attribution persistence', () => {
   const now = '2026-01-01T00:00:00.000Z';
@@ -303,5 +342,131 @@ describe('90-day attribution persistence', () => {
     assert.equal(migrated.attribution.first_touch_at, now);
     assert.match(migrated.cookie, /Max-Age=7776000/);
     assert.match(migrated.cookie, /Secure$/);
+  });
+
+  it('clears localStorage attribution older than 90 days and does not copy it into a new cookie', () => {
+    assert.equal(ATTR_TTL_MS, 90 * 24 * 60 * 60 * 1000);
+    assert.equal(ATTR_TTL_MS, ATTR_MAX_AGE_SECONDS * 1000);
+    const touched = '2026-01-01T00:00:00.000Z';
+    const now = new Date(Date.parse(touched) + ATTR_TTL_MS + 1).toISOString();
+    const local = JSON.stringify({
+      gclid: 'STALE',
+      gbraid: 'STALEB',
+      wbraid: 'STALEW',
+      utm_source: 'google',
+      utm_campaign: 'spring',
+      landing_page: 'https://www.macont.com/old-ad',
+      referrer: 'https://ads.example/',
+      first_touch_at: touched,
+      last_touch_at: touched,
+    });
+    const resolved = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: local,
+      legacySessionRaw: null,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: '',
+      nowIso: now,
+      secure: true,
+    });
+    assert.equal(resolved.discardedLocal, true);
+    assert.equal(resolved.attribution.gclid, '');
+    assert.equal(resolved.attribution.gbraid, '');
+    assert.equal(resolved.attribution.wbraid, '');
+    assert.equal(resolved.attribution.utm_source, '');
+    assert.equal(resolved.attribution.utm_campaign, '');
+    assert.equal(resolved.attribution.referrer, '');
+    assert.equal(resolved.attribution.landing_page, 'https://www.macont.com/contact');
+    assert.equal(resolved.attribution.first_touch_at, now);
+    assert.equal(resolved.attribution.last_touch_at, now);
+    const revived = cookiePayload(resolved.cookie);
+    assert.equal(revived.includes('STALE'), false);
+    assert.equal(revived.includes('old-ad'), false);
+    assert.equal(revived.includes('ads.example'), false);
+    assert.equal(resolved.storageJson.includes('STALE'), false);
+    assert.equal(resolved.storageJson.includes('old-ad'), false);
+  });
+
+  it('ages a localStorage mirror from first_touch_at when last_touch_at is absent', () => {
+    const touched = '2026-01-01T00:00:00.000Z';
+    const now = new Date(Date.parse(touched) + ATTR_TTL_MS).toISOString();
+    const resolved = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: JSON.stringify({
+        gclid: 'STALE',
+        landing_page: 'https://www.macont.com/old-ad',
+        first_touch_at: touched,
+      }),
+      legacySessionRaw: null,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: '',
+      nowIso: now,
+      secure: true,
+    });
+    assert.equal(resolved.discardedLocal, true);
+    assert.equal(resolved.attribution.gclid, '');
+    assert.equal(cookiePayload(resolved.cookie).includes('STALE'), false);
+  });
+
+  it('hydrates localStorage attribution that is still inside the 90-day window', () => {
+    const touched = '2026-01-01T00:00:00.000Z';
+    const now = new Date(Date.parse(touched) + ATTR_TTL_MS - 1).toISOString();
+    const resolved = resolveStoredAttribution({
+      cookieRaw: null,
+      localRaw: JSON.stringify({
+        gclid: 'G1',
+        gbraid: 'B1',
+        wbraid: 'W1',
+        utm_source: 'google',
+        landing_page: 'https://www.macont.com/old-ad',
+        referrer: 'https://www.google.com/',
+        first_touch_at: touched,
+        last_touch_at: touched,
+      }),
+      legacySessionRaw: null,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: 'https://www.macont.com/',
+      nowIso: now,
+      secure: true,
+    });
+    assert.equal(resolved.discardedLocal, false);
+    assert.equal(resolved.attribution.gclid, 'G1');
+    assert.equal(resolved.attribution.gbraid, 'B1');
+    assert.equal(resolved.attribution.wbraid, 'W1');
+    assert.equal(resolved.attribution.utm_source, 'google');
+    assert.equal(resolved.attribution.landing_page, 'https://www.macont.com/old-ad');
+    assert.equal(resolved.attribution.referrer, 'https://www.google.com/');
+    assert.equal(resolved.attribution.first_touch_at, touched);
+    assert.equal(resolved.attribution.last_touch_at, touched);
+    assert.match(resolved.cookie, /Max-Age=7776000/);
+    assert.equal(cookiePayload(resolved.cookie).includes('G1'), true);
+    assert.equal(cookiePayload(resolved.cookie).includes('old-ad'), true);
+  });
+
+  it('keeps a live cookie when the localStorage mirror is already past 90 days', () => {
+    const stored = firstVisit(true);
+    const encoded = stored.cookie.slice('mac_attr='.length).split(';')[0];
+    const resolved = resolveStoredAttribution({
+      cookieRaw: encoded,
+      localRaw: JSON.stringify({
+        gclid: 'STALE',
+        landing_page: 'https://www.macont.com/old-ad',
+        first_touch_at: '2020-01-01T00:00:00.000Z',
+        last_touch_at: '2020-01-01T00:00:00.000Z',
+      }),
+      legacySessionRaw: null,
+      search: '',
+      pageUrl: 'https://www.macont.com/contact',
+      referrer: '',
+      nowIso: '2026-06-01T00:00:00.000Z',
+      secure: true,
+    });
+    assert.equal(resolved.discardedLocal, false);
+    assert.equal(resolved.attribution.gclid, 'G1');
+    assert.equal(resolved.attribution.landing_page, landing);
+    assert.equal(cookiePayload(resolved.cookie).includes('STALE'), false);
   });
 });
