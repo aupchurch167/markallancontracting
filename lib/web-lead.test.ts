@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  buildLeadEmail,
   coachPayload,
   ingestWebLead,
   type IngestResult,
@@ -113,6 +114,61 @@ describe('web lead schema', () => {
   });
 });
 
+function notificationLead(form: PersistedWebLead['form_source'], name: string): PersistedWebLead {
+  return {
+    id: '11111111-1111-1111-1111-111111111111',
+    form_source: form,
+    name,
+    email: 'ada@example.com',
+    phone: '',
+    company: '',
+    project_type: '',
+    job_type: '',
+    budget_range: '',
+    timeline: '',
+    message: '',
+    lead_source: 'web_form',
+    lead_date: '2026-04-01T15:00:00.000Z',
+    attribution: {
+      gclid: '',
+      gbraid: '',
+      wbraid: '',
+      utm_source: '',
+      utm_medium: '',
+      utm_campaign: '',
+      utm_term: '',
+      utm_content: '',
+      landing_page: '',
+      referrer: '',
+      first_touch_at: '',
+      last_touch_at: '',
+      fbclid: '',
+      submitted_from: '',
+    },
+  };
+}
+
+describe('lead notification subject', () => {
+  const coach = { synced: false, dealId: null, dealUrl: null };
+
+  it('starts every form alert with [MAC] NEW Lead', () => {
+    const cases = [
+      ['homepage', '[MAC] NEW Lead — Homepage: Ada Lovelace'],
+      ['contact', '[MAC] NEW Lead — Contact: Ada Lovelace'],
+      ['links', '[MAC] NEW Lead — Links: Ada Lovelace'],
+    ] as const;
+    for (const [form, subject] of cases) {
+      assert.equal(buildLeadEmail(notificationLead(form, 'Ada Lovelace'), coach).subject, subject);
+    }
+  });
+
+  it('keeps the prefix when a long name is trimmed to 180 characters', () => {
+    const subject = buildLeadEmail(notificationLead('contact', 'A'.repeat(200)), coach).subject;
+    assert.equal(subject.length, 180);
+    assert.equal(subject.startsWith('[MAC] NEW Lead — Contact: '), true);
+  });
+});
+
 describe('POST /api/leads intake', () => {
   it('saves the lead, forwards it to Coach, and emails the office', async () => {
     const { deps, calls, saved, updates } = harness();
@@ -176,7 +232,7 @@ describe('POST /api/leads intake', () => {
     const emailBody = JSON.parse(String(email.init.body));
     assert.equal(emailBody.from, 'leads@macont.com');
     assert.deepEqual(emailBody.to, ['hello@macont.com']);
-    assert.match(emailBody.subject, /Ada Lovelace/);
+    assert.equal(emailBody.subject, '[MAC] NEW Lead — Homepage: Ada Lovelace');
     assert.match(emailBody.text, /gclid: GCLID/);
     assert.match(emailBody.text, /deal_42/);
     assert.match(emailBody.text, /Office \/ Retail Build-Out \(TI\)/);
