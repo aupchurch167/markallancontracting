@@ -149,23 +149,250 @@ function notificationLead(form: PersistedWebLead['form_source'], name: string): 
 }
 
 describe('lead notification subject', () => {
-  const coach = { synced: false, dealId: null, dealUrl: null };
-
-  it('starts every form alert with [MAC] NEW Lead', () => {
-    const cases = [
-      ['homepage', '[MAC] NEW Lead — Homepage: Ada Lovelace'],
-      ['contact', '[MAC] NEW Lead — Contact: Ada Lovelace'],
-      ['links', '[MAC] NEW Lead — Links: Ada Lovelace'],
-    ] as const;
-    for (const [form, subject] of cases) {
-      assert.equal(buildLeadEmail(notificationLead(form, 'Ada Lovelace'), coach).subject, subject);
-    }
+  it('names the person and company, with no lead id', () => {
+    const plain = notificationLead('homepage', 'Ada Lovelace');
+    assert.equal(buildLeadEmail(plain).subject, 'New website lead: Ada Lovelace');
+    const withCompany = notificationLead('contact', 'Ada Lovelace');
+    withCompany.company = 'Analytical Engines';
+    assert.equal(buildLeadEmail(withCompany).subject, 'New website lead: Ada Lovelace — Analytical Engines');
+    assert.equal(buildLeadEmail(withCompany).subject.includes(withCompany.id), false);
   });
 
   it('keeps the prefix when a long name is trimmed to 180 characters', () => {
-    const subject = buildLeadEmail(notificationLead('contact', 'A'.repeat(200)), coach).subject;
+    const subject = buildLeadEmail(notificationLead('contact', 'A'.repeat(200))).subject;
     assert.equal(subject.length, 180);
-    assert.equal(subject.startsWith('[MAC] NEW Lead — Contact: '), true);
+    assert.equal(subject.startsWith('New website lead: '), true);
+    assert.equal(subject.includes('11111111'), false);
+  });
+});
+
+function salespersonLead(overrides: Partial<PersistedWebLead> = {}): PersistedWebLead {
+  return {
+    id: 'lead-SHOULD-NOT-LEAK',
+    form_source: 'contact',
+    name: 'Jane Example',
+    email: 'jane@example.com',
+    phone: '404-555-0100',
+    company: 'Example Retail Co',
+    project_type: 'Corner suite',
+    job_type: 'TI_office_retail',
+    budget_range: '$180,000',
+    timeline: 'Lease starts March 1',
+    message: 'Line one & two\n<script>alert("x")</script>\nThird line',
+    lead_source: 'referral',
+    lead_date: '2026-12-18T00:52:00.000Z',
+    attribution: {
+      gclid: 'click-gclid-ZZZ',
+      gbraid: 'click-gbraid-ZZZ',
+      wbraid: 'click-wbraid-ZZZ',
+      fbclid: 'click-fbclid-ZZZ',
+      utm_source: 'utm-source-ZZZ',
+      utm_medium: 'utm-medium-ZZZ',
+      utm_campaign: 'utm-campaign-ZZZ',
+      utm_term: 'utm-term-ZZZ',
+      utm_content: 'utm-content-MSCLKID-ZZZ',
+      landing_page: 'https://tracking.example/land?gclid=click-gclid-ZZZ',
+      referrer: 'https://tracking.example/ref',
+      first_touch_at: '1999-01-01T00:00:00.000Z',
+      last_touch_at: '1999-06-01T00:00:00.000Z',
+      submitted_from: 'https://www.macont.com/contact?utm_source=google&gclid=click-gclid-ZZZ',
+    },
+    ...overrides,
+  };
+}
+
+const TRACKING_MARKERS = [
+  'lead-SHOULD-NOT-LEAK',
+  'click-gclid-ZZZ',
+  'click-gbraid-ZZZ',
+  'click-wbraid-ZZZ',
+  'click-fbclid-ZZZ',
+  'utm-source-ZZZ',
+  'utm-medium-ZZZ',
+  'utm-campaign-ZZZ',
+  'utm-term-ZZZ',
+  'utm-content-MSCLKID-ZZZ',
+  'tracking.example',
+  '1999-01-01',
+  '1999-06-01',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'msclkid',
+  'utm_',
+  'utm-',
+  'landing_page',
+  'Landing page',
+  'referrer',
+  'Referrer',
+  'submitted_from',
+  'Submitted from',
+  'first_touch',
+  'last_touch',
+  'First touch',
+  'Last touch',
+  'user agent',
+  'User-Agent',
+  'Lead ID',
+  'consent',
+  '203.0.113.10',
+  'TI_office_retail',
+];
+
+describe('lead notification email', () => {
+  it('renders a salesperson note and leaves every tracking field out', () => {
+    const email = buildLeadEmail(salespersonLead());
+    const expected = [
+      'New website lead',
+      '',
+      'Jane Example',
+      'Example Retail Co',
+      '',
+      '(404) 555-0100',
+      'jane@example.com',
+      '',
+      'Line one & two',
+      '<script>alert("x")</script>',
+      'Third line',
+      '',
+      'Job type: Office / Retail Build-Out (TI)',
+      'Project type: Corner suite',
+      'Timeline: Lease starts March 1',
+      'Budget: $180,000',
+      'How they heard about us: Referral from someone I know',
+      '',
+      'Submitted: Thu, Dec 17, 2026 at 7:52 PM ET',
+      'Form: Contact form',
+    ].join('\n');
+    assert.equal(email.text, expected);
+    assert.equal(email.subject, 'New website lead: Jane Example — Example Retail Co');
+
+    assert.match(email.html, /href="tel:\+14045550100"/);
+    assert.match(email.html, /href="mailto:jane@example.com"/);
+    assert.match(email.html, /\(404\) 555-0100/);
+    assert.match(email.html, /Line one &amp; two<br>&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;<br>Third line/);
+    assert.doesNotMatch(email.html, /<script>/);
+    assert.match(email.html, /Job type/);
+    assert.match(email.html, /Office \/ Retail Build-Out \(TI\)/);
+    assert.match(email.html, /Project type/);
+    assert.match(email.html, /Corner suite/);
+    assert.match(email.html, /Timeline/);
+    assert.match(email.html, /Budget/);
+    assert.match(email.html, /How they heard about us/);
+    assert.match(email.html, /Referral from someone I know/);
+    assert.match(email.html, /Submitted: Thu, Dec 17, 2026 at 7:52 PM ET/);
+    assert.match(email.html, /Form: Contact form/);
+    assert.match(email.html, /viewport/);
+    assert.match(email.html, /max-width:560px/);
+
+    const blob = `${email.subject}\n${email.text}\n${email.html}`;
+    for (const marker of TRACKING_MARKERS) {
+      assert.equal(blob.toLowerCase().includes(marker.toLowerCase()), false, marker);
+    }
+  });
+
+  it('formats Eastern Time for both standard time and daylight saving', () => {
+    const winter = buildLeadEmail(salespersonLead({ lead_date: '2026-01-15T05:00:00.000Z', message: 'Winter' }));
+    assert.match(winter.text, /Submitted: Thu, Jan 15, 2026 at 12:00 AM ET/);
+    assert.match(winter.html, /Submitted: Thu, Jan 15, 2026 at 12:00 AM ET/);
+
+    const summer = buildLeadEmail(salespersonLead({ lead_date: '2026-07-17T23:52:00.000Z', message: 'Summer' }));
+    assert.match(summer.text, /Submitted: Fri, Jul 17, 2026 at 7:52 PM ET/);
+    assert.match(summer.html, /Submitted: Fri, Jul 17, 2026 at 7:52 PM ET/);
+  });
+
+  it('skips empty fields instead of leaving blank labels', () => {
+    const email = buildLeadEmail(
+      salespersonLead({
+        company: '',
+        phone: '',
+        project_type: '',
+        job_type: '',
+        budget_range: '   ',
+        timeline: '',
+        message: '',
+        form_source: 'homepage',
+        lead_date: '2026-04-01T15:00:00.000Z',
+        lead_source: 'web_form',
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+      }),
+    );
+    assert.equal(
+      email.text,
+      [
+        'New website lead',
+        '',
+        'Ada Lovelace',
+        '',
+        'ada@example.com',
+        '',
+        'How they heard about us: Found you online / website',
+        '',
+        'Submitted: Wed, Apr 1, 2026 at 11:00 AM ET',
+        'Form: Homepage form',
+      ].join('\n'),
+    );
+    assert.equal(email.subject, 'New website lead: Ada Lovelace');
+    assert.doesNotMatch(email.text, /Company|Phone|Job type|Project type|Timeline|Budget|Message/);
+    assert.doesNotMatch(email.html, /tel:|Company|Phone|Job type|Project type|Timeline|Budget|Message/);
+    assert.match(email.html, /href="mailto:ada@example.com"/);
+    assert.match(email.html, /Form: Homepage form/);
+  });
+
+  it('does not repeat project type when it is only the job label', () => {
+    const email = buildLeadEmail(
+      salespersonLead({
+        project_type: 'Office / Retail Build-Out (TI)',
+        message: 'Just the job',
+      }),
+    );
+    assert.match(email.text, /Job type: Office \/ Retail Build-Out \(TI\)/);
+    assert.doesNotMatch(email.text, /Project type/);
+    assert.doesNotMatch(email.html, /Project type/);
+    const copies = email.text.match(/Office \/ Retail Build-Out \(TI\)/g);
+    assert.equal(copies?.length, 1);
+  });
+
+  it('keeps the full message, including line breaks, and escapes HTML', () => {
+    const body = `${'A'.repeat(2500)}\nSecond & <third>\n"quoted"`;
+    const email = buildLeadEmail(salespersonLead({ message: body, phone: '', company: '', project_type: '', job_type: '', budget_range: '', timeline: '' }));
+    assert.ok(email.text.includes(body));
+    assert.equal(email.text.includes(body.slice(0, 2500)), true);
+    assert.match(email.html, new RegExp(`${'A'.repeat(2500)}<br>Second &amp; &lt;third&gt;<br>&quot;quoted&quot;`));
+    assert.doesNotMatch(email.html, /<third>/);
+  });
+
+  it('links a US number as E.164 and leaves an international number unforced', () => {
+    const fromDigits = buildLeadEmail(salespersonLead({ phone: '1 (404) 555-0100' }));
+    assert.match(fromDigits.html, /href="tel:\+14045550100"/);
+    assert.match(fromDigits.text, /\(404\) 555-0100/);
+
+    const international = buildLeadEmail(salespersonLead({ phone: '+44 20 7946 0958', email: 'jane@example.com' }));
+    assert.match(international.html, /href="tel:\+442079460958"/);
+    assert.match(international.html, /\+44 20 7946 0958/);
+    assert.match(international.text, /\+44 20 7946 0958/);
+    assert.doesNotMatch(international.html, /\(442\)/);
+
+    const local = buildLeadEmail(salespersonLead({ phone: '555-0100' }));
+    assert.match(local.text, /555-0100/);
+    assert.doesNotMatch(local.html, /tel:/);
+  });
+
+  it('names each form without a URL', () => {
+    const forms = [
+      ['homepage', 'Homepage form'],
+      ['contact', 'Contact form'],
+      ['links', 'Links form'],
+    ] as const;
+    for (const [form, label] of forms) {
+      const email = buildLeadEmail(salespersonLead({ form_source: form, message: 'Hello' }));
+      assert.match(email.text, new RegExp(`Form: ${label}`));
+      assert.match(email.html, new RegExp(`Form: ${label}`));
+      assert.doesNotMatch(email.text, /https?:\/\//);
+      assert.doesNotMatch(email.html, /https?:\/\//);
+    }
   });
 });
 
@@ -232,10 +459,16 @@ describe('POST /api/leads intake', () => {
     const emailBody = JSON.parse(String(email.init.body));
     assert.equal(emailBody.from, 'leads@macont.com');
     assert.deepEqual(emailBody.to, ['hello@macont.com']);
-    assert.equal(emailBody.subject, '[MAC] NEW Lead — Homepage: Ada Lovelace');
-    assert.match(emailBody.text, /gclid: GCLID/);
-    assert.match(emailBody.text, /deal_42/);
-    assert.match(emailBody.text, /Office \/ Retail Build-Out \(TI\)/);
+    assert.equal(emailBody.reply_to, 'ada@example.com');
+    assert.equal(emailBody.subject, 'New website lead: Ada Lovelace — Analytical Engines');
+    assert.match(emailBody.text, /Job type: Office \/ Retail Build-Out \(TI\)/);
+    assert.match(emailBody.text, /\(404\) 555-0100/);
+    assert.match(emailBody.text, /Suite build-out on Piedmont/);
+    assert.match(emailBody.html, /href="tel:\+14045550100"/);
+    assert.match(emailBody.html, /href="mailto:ada@example.com"/);
+    assert.doesNotMatch(emailBody.text, /gclid|utm_|Lead ID|11111111-1111-1111-1111-111111111111|deal_42/i);
+    assert.doesNotMatch(emailBody.html, /gclid|utm_|Lead ID|11111111-1111-1111-1111-111111111111|deal_42/i);
+    assert.equal(payload.attribution.gclid, 'GCLID');
   });
 
   it('truncates long click ids and urls to Coach limits without rejecting the lead', async () => {
@@ -348,6 +581,12 @@ describe('POST /api/leads intake', () => {
     assert.equal(payload.form_source, 'links');
     assert.equal(payload.email, null);
     assert.equal(payload.project_type, 'Restaurant patio');
+    const email = calls.find((call) => call.url === 'https://api.resend.com/emails');
+    assert.ok(email);
+    const emailBody = JSON.parse(String(email.init.body));
+    assert.equal(emailBody.reply_to, undefined);
+    assert.match(emailBody.html, /href="tel:\+14045550199"/);
+    assert.doesNotMatch(emailBody.html, /mailto:/);
   });
 
   it('records a Coach failure and still returns the saved lead', async () => {
@@ -368,7 +607,10 @@ describe('POST /api/leads intake', () => {
     assert.match(updates[0].patch.error || '', /502/);
     const email = calls.find((call) => call.url.includes('resend'));
     assert.ok(email);
-    assert.match(JSON.parse(String(email.init.body)).text, /not synced/);
+    const emailed = JSON.parse(String(email.init.body));
+    assert.match(emailed.text, /Ada Lovelace/);
+    assert.equal(emailed.reply_to, 'ada@example.com');
+    assert.doesNotMatch(emailed.text, /not synced|gclid/i);
   });
 
   it('succeeds from Coach alone when the database is not configured', async () => {
@@ -499,5 +741,43 @@ describe('POST /api/leads intake', () => {
     assert.equal(payload.attribution.gclid, null);
     assert.equal(payload.attribution.landing_page, null);
     assert.equal((payload.attribution as { fbclid?: string }).fbclid, undefined);
+  });
+
+  it('keeps the Coach request body shape, including attribution', () => {
+    const payload = coachPayload({
+      id: '11111111-1111-1111-1111-111111111111',
+      form_source: 'homepage',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: '(404) 555-0100',
+      company: 'Analytical Engines',
+      project_type: 'Office / Retail Build-Out (TI)',
+      job_type: 'TI_office_retail',
+      budget_range: '$50k',
+      timeline: 'Spring',
+      message: 'Suite build-out',
+      lead_source: 'web_form',
+      lead_date: '2026-04-01T15:00:00.000Z',
+      attribution: {
+        gclid: 'GCLID',
+        gbraid: 'GB',
+        wbraid: 'WB',
+        utm_source: 'google',
+        utm_medium: 'cpc',
+        utm_campaign: 'spring',
+        utm_term: 'tenant improvement',
+        utm_content: 'ad',
+        landing_page: 'https://www.macont.com/?gclid=GCLID',
+        referrer: 'https://www.google.com/',
+        first_touch_at: '2026-03-01T00:00:00.000Z',
+        last_touch_at: '2026-04-01T00:00:00.000Z',
+        fbclid: 'FB',
+        submitted_from: 'https://www.macont.com/contact',
+      },
+    });
+    assert.equal(
+      JSON.stringify(payload),
+      '{"idempotency_key":"11111111-1111-1111-1111-111111111111","form_source":"homepage","name":"Ada Lovelace","email":"ada@example.com","phone":"(404) 555-0100","company":"Analytical Engines","project_type":"Office / Retail Build-Out (TI)","job_type":"TI_office_retail","budget_range":"$50k","timeline":"Spring","message":"Suite build-out","lead_date":"2026-04-01T15:00:00.000Z","attribution":{"gclid":"GCLID","gbraid":"GB","wbraid":"WB","utm_source":"google","utm_medium":"cpc","utm_campaign":"spring","utm_term":"tenant improvement","utm_content":"ad","landing_page":"https://www.macont.com/?gclid=GCLID","referrer":"https://www.google.com/","first_touch_at":"2026-03-01T00:00:00.000Z","last_touch_at":"2026-04-01T00:00:00.000Z"}}',
+    );
   });
 });
