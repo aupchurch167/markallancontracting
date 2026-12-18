@@ -5,7 +5,6 @@ import {
   type FormSource,
   type LeadSourceKey,
   isFormSource,
-  labelFor,
   labelForJob,
   parseJobType,
   parseLeadSource,
@@ -187,6 +186,13 @@ const FORM_LABEL: Record<FormSource, string> = {
   links: 'Links form',
 };
 
+/** Short form name for the notification subject. Body copy still uses FORM_LABEL. */
+const SUBJECT_FORM: Record<FormSource, string> = {
+  homepage: 'Homepage',
+  contact: 'Contact',
+  links: 'Links',
+};
+
 function oneLine(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
@@ -194,8 +200,8 @@ function oneLine(value: string): string {
 function leadSubject(lead: PersistedWebLead): string {
   const name = oneLine(lead.name);
   const company = oneLine(lead.company);
-  const who = name && company ? `${name} — ${company}` : name || company || 'Website lead';
-  return `New website lead: ${who}`.slice(0, 180);
+  const who = company ? `${name} — ${company}` : name;
+  return `[MAC] NEW Lead — ${SUBJECT_FORM[lead.form_source]}: ${who}`.slice(0, 180);
 }
 
 /**
@@ -244,8 +250,6 @@ function leadDetailRows(lead: PersistedWebLead): [string, string][] {
   if (project && project !== jobLabel) rows.push(['Project type', project]);
   if (lead.timeline.trim()) rows.push(['Timeline', lead.timeline.trim()]);
   if (lead.budget_range.trim()) rows.push(['Budget', lead.budget_range.trim()]);
-  const heard = labelFor(lead.lead_source);
-  if (heard) rows.push(['How they heard about us', heard]);
   return rows;
 }
 

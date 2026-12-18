@@ -149,19 +149,41 @@ function notificationLead(form: PersistedWebLead['form_source'], name: string): 
 }
 
 describe('lead notification subject', () => {
-  it('names the person and company, with no lead id', () => {
-    const plain = notificationLead('homepage', 'Ada Lovelace');
-    assert.equal(buildLeadEmail(plain).subject, 'New website lead: Ada Lovelace');
+  it('starts every form alert with [MAC] NEW Lead and appends the company', () => {
+    const cases = [
+      ['homepage', '[MAC] NEW Lead — Homepage: Ada Lovelace'],
+      ['contact', '[MAC] NEW Lead — Contact: Ada Lovelace'],
+      ['links', '[MAC] NEW Lead — Links: Ada Lovelace'],
+    ] as const;
+    for (const [form, subject] of cases) {
+      const email = buildLeadEmail(notificationLead(form, 'Ada Lovelace'));
+      assert.equal(email.subject, subject);
+      assert.equal(email.subject.includes(notificationLead(form, 'Ada Lovelace').id), false);
+    }
     const withCompany = notificationLead('contact', 'Ada Lovelace');
     withCompany.company = 'Analytical Engines';
-    assert.equal(buildLeadEmail(withCompany).subject, 'New website lead: Ada Lovelace — Analytical Engines');
-    assert.equal(buildLeadEmail(withCompany).subject.includes(withCompany.id), false);
+    assert.equal(
+      buildLeadEmail(withCompany).subject,
+      '[MAC] NEW Lead — Contact: Ada Lovelace — Analytical Engines',
+    );
+    const homepageCompany = notificationLead('homepage', 'Ada Lovelace');
+    homepageCompany.company = 'Analytical Engines';
+    assert.equal(
+      buildLeadEmail(homepageCompany).subject,
+      '[MAC] NEW Lead — Homepage: Ada Lovelace — Analytical Engines',
+    );
+    const linksCompany = notificationLead('links', 'Ada Lovelace');
+    linksCompany.company = 'Analytical Engines';
+    assert.equal(
+      buildLeadEmail(linksCompany).subject,
+      '[MAC] NEW Lead — Links: Ada Lovelace — Analytical Engines',
+    );
   });
 
   it('keeps the prefix when a long name is trimmed to 180 characters', () => {
     const subject = buildLeadEmail(notificationLead('contact', 'A'.repeat(200))).subject;
     assert.equal(subject.length, 180);
-    assert.equal(subject.startsWith('New website lead: '), true);
+    assert.equal(subject.startsWith('[MAC] NEW Lead — Contact: '), true);
     assert.equal(subject.includes('11111111'), false);
   });
 });
@@ -260,13 +282,12 @@ describe('lead notification email', () => {
       'Project type: Corner suite',
       'Timeline: Lease starts March 1',
       'Budget: $180,000',
-      'How they heard about us: Referral from someone I know',
       '',
       'Submitted: Thu, Dec 17, 2026 at 7:52 PM ET',
       'Form: Contact form',
     ].join('\n');
     assert.equal(email.text, expected);
-    assert.equal(email.subject, 'New website lead: Jane Example — Example Retail Co');
+    assert.equal(email.subject, '[MAC] NEW Lead — Contact: Jane Example — Example Retail Co');
 
     assert.match(email.html, /href="tel:\+14045550100"/);
     assert.match(email.html, /href="mailto:jane@example.com"/);
@@ -279,8 +300,11 @@ describe('lead notification email', () => {
     assert.match(email.html, /Corner suite/);
     assert.match(email.html, /Timeline/);
     assert.match(email.html, /Budget/);
-    assert.match(email.html, /How they heard about us/);
-    assert.match(email.html, /Referral from someone I know/);
+    assert.doesNotMatch(email.text, /How they heard/);
+    assert.doesNotMatch(email.html, /How they heard/);
+    assert.doesNotMatch(email.text, /Referral from someone I know/);
+    assert.doesNotMatch(email.html, /Referral from someone I know/);
+    assert.doesNotMatch(`${email.text}\n${email.html}`, /lead_source|web_form/);
     assert.match(email.html, /Submitted: Thu, Dec 17, 2026 at 7:52 PM ET/);
     assert.match(email.html, /Form: Contact form/);
     assert.match(email.html, /viewport/);
@@ -328,15 +352,13 @@ describe('lead notification email', () => {
         '',
         'ada@example.com',
         '',
-        'How they heard about us: Found you online / website',
-        '',
         'Submitted: Wed, Apr 1, 2026 at 11:00 AM ET',
         'Form: Homepage form',
       ].join('\n'),
     );
-    assert.equal(email.subject, 'New website lead: Ada Lovelace');
-    assert.doesNotMatch(email.text, /Company|Phone|Job type|Project type|Timeline|Budget|Message/);
-    assert.doesNotMatch(email.html, /tel:|Company|Phone|Job type|Project type|Timeline|Budget|Message/);
+    assert.equal(email.subject, '[MAC] NEW Lead — Homepage: Ada Lovelace');
+    assert.doesNotMatch(email.text, /Company|Phone|Job type|Project type|Timeline|Budget|Message|How they heard|Found you online/);
+    assert.doesNotMatch(email.html, /tel:|Company|Phone|Job type|Project type|Timeline|Budget|Message|How they heard|Found you online/);
     assert.match(email.html, /href="mailto:ada@example.com"/);
     assert.match(email.html, /Form: Homepage form/);
   });
@@ -460,7 +482,8 @@ describe('POST /api/leads intake', () => {
     assert.equal(emailBody.from, 'leads@macont.com');
     assert.deepEqual(emailBody.to, ['hello@macont.com']);
     assert.equal(emailBody.reply_to, 'ada@example.com');
-    assert.equal(emailBody.subject, 'New website lead: Ada Lovelace — Analytical Engines');
+    assert.equal(emailBody.subject, '[MAC] NEW Lead — Homepage: Ada Lovelace — Analytical Engines');
+    assert.doesNotMatch(`${emailBody.text}\n${emailBody.html}`, /How they heard|Found you online/);
     assert.match(emailBody.text, /Job type: Office \/ Retail Build-Out \(TI\)/);
     assert.match(emailBody.text, /\(404\) 555-0100/);
     assert.match(emailBody.text, /Suite build-out on Piedmont/);
