@@ -1,11 +1,10 @@
 import { CONTACT } from './constants.ts';
-import { isEmail, normalizeEmail } from './lead-contact.ts';
+import { isEmail, normalizeEmail, toE164 } from './lead-contact.ts';
 import {
   type Attribution,
   type FormSource,
   type LeadSourceKey,
   isFormSource,
-  labelFor,
   labelForJob,
   parseJobType,
   parseLeadSource,
@@ -180,121 +179,178 @@ export function extractDealId(payload: unknown): string | null {
   return null;
 }
 
-export function extractDealUrl(payload: unknown): string | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const record = payload as Record<string, unknown>;
-  for (const key of ['deal_url', 'dealUrl', 'url', 'link']) {
-    const value = record[key];
-    if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) return value.trim().slice(0, 500);
-  }
-  const data = record.data;
-  if (data && typeof data === 'object') {
-    for (const key of ['deal_url', 'dealUrl', 'url', 'link']) {
-      const value = (data as Record<string, unknown>)[key];
-      if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) return value.trim().slice(0, 500);
-    }
-  }
-  return null;
-}
-
-export function dealLink(base: string, dealId: string | null, explicit: string | null): string | null {
-  if (explicit) return explicit;
-  if (!dealId) return null;
-  return `${base.replace(/\/$/, '')}/deals/${encodeURIComponent(dealId)}`;
-}
-
-const SOURCE_LABEL: Record<FormSource, string> = {
-  homepage: 'Homepage',
-  contact: 'Contact page',
-  links: 'Links page',
+/** Plain label for the salesperson. Never a URL. */
+const FORM_LABEL: Record<FormSource, string> = {
+  homepage: 'Homepage form',
+  contact: 'Contact form',
+  links: 'Links form',
 };
 
-/** Short form name for the notification subject. Body copy still uses SOURCE_LABEL. */
+/** Short form name for the notification subject. Body copy still uses FORM_LABEL. */
 const SUBJECT_FORM: Record<FormSource, string> = {
   homepage: 'Homepage',
   contact: 'Contact',
   links: 'Links',
 };
 
-export function buildLeadEmail(
-  lead: PersistedWebLead,
-  coach: { synced: boolean; dealId: string | null; dealUrl: string | null },
-): { subject: string; text: string; html: string } {
-  const job = lead.job_type ? `${labelForJob(lead.job_type)} (${lead.job_type})` : '—';
-  const rows: [string, string][] = [
-    ['Form', SOURCE_LABEL[lead.form_source]],
-    ['Name', lead.name],
-    ['Email', lead.email || '—'],
-    ['Phone', lead.phone || '—'],
-    ['Company', lead.company || '—'],
-    ['Job type', job],
-    ['Project', lead.project_type || '—'],
-    ['Budget', lead.budget_range || '—'],
-    ['Timeline', lead.timeline || '—'],
-    ['How they heard about us', labelFor(lead.lead_source) || lead.lead_source],
-    ['Lead ID', lead.id],
-    ['Submitted', lead.lead_date],
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function leadSubject(lead: PersistedWebLead): string {
+  const name = oneLine(lead.name);
+  const company = oneLine(lead.company);
+  const who = company ? `${name} — ${company}` : name;
+  return `[MAC] NEW Lead — ${SUBJECT_FORM[lead.form_source]}: ${who}`.slice(0, 180);
+}
+
+/**
+ * America/New_York, so daylight saving is applied, labeled ET either way.
+ * Example: Thu, Dec 17, 2026 at 7:52 PM ET
+ */
+export function formatLeadSubmitted(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.trim();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('weekday')}, ${get('month')} ${get('day')}, ${get('year')} at ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()} ET`;
+}
+
+function phoneForEmail(raw: string): { display: string; href: string | null } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return null;
+  const national = digits.length === 10 ? digits : digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : '';
+  const display = national
+    ? `(${national.slice(0, 3)}) ${national.slice(3, 6)}-${national.slice(6)}`
+    : trimmed;
+  const e164 = toE164(trimmed);
+  return { display, href: e164 ? `tel:${e164}` : null };
+}
+
+/**
+ * Project facts the form actually stored. Job type is the human label.
+ * Project type is omitted when it only repeats that label. Empty values are skipped.
+ */
+function leadDetailRows(lead: PersistedWebLead): [string, string][] {
+  const rows: [string, string][] = [];
+  const jobLabel = lead.job_type ? labelForJob(lead.job_type) || lead.job_type : '';
+  const project = lead.project_type.trim();
+  if (jobLabel) rows.push(['Job type', jobLabel]);
+  if (project && project !== jobLabel) rows.push(['Project type', project]);
+  if (lead.timeline.trim()) rows.push(['Timeline', lead.timeline.trim()]);
+  if (lead.budget_range.trim()) rows.push(['Budget', lead.budget_range.trim()]);
+  return rows;
+}
+
+function messageText(raw: string): string {
+  return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+export function buildLeadEmail(lead: PersistedWebLead): { subject: string; text: string; html: string } {
+  const name = lead.name.trim();
+  const company = lead.company.trim();
+  const email = lead.email.trim();
+  const phone = phoneForEmail(lead.phone);
+  const message = messageText(lead.message);
+  const hasMessage = message.trim().length > 0;
+  const details = leadDetailRows(lead);
+  const submitted = formatLeadSubmitted(lead.lead_date);
+  const formLabel = FORM_LABEL[lead.form_source];
+
+  const lines: string[] = ['New website lead', ''];
+  if (name) lines.push(name);
+  if (company) lines.push(company);
+  if (name || company) lines.push('');
+  if (phone) lines.push(phone.display);
+  if (email) lines.push(email);
+  if (phone || email) lines.push('');
+  if (hasMessage) {
+    lines.push(message);
+    lines.push('');
+  }
+  for (const [label, value] of details) lines.push(`${label}: ${value}`);
+  if (details.length) lines.push('');
+  lines.push(`Submitted: ${submitted}`);
+  lines.push(`Form: ${formLabel}`);
+
+  const htmlParts: string[] = [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="light">',
+    '<title>New website lead</title>',
+    '</head>',
+    '<body style="margin:0;padding:0;background:#F7F4F1;">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F7F4F1;border-collapse:collapse;">',
+    '<tr><td align="center" style="padding:24px 12px;">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #E4DCD8;border-collapse:collapse;">',
+    '<tr><td align="left" style="padding:28px 24px;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;color:#1D1517;line-height:1.5;">',
+    '<p style="margin:0 0 18px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#6B5D60;">New website lead</p>',
   ];
-  const attributionRows: [string, string][] = [
-    ['gclid', lead.attribution.gclid || '—'],
-    ['gbraid', lead.attribution.gbraid || '—'],
-    ['wbraid', lead.attribution.wbraid || '—'],
-    ['utm_source', lead.attribution.utm_source || '—'],
-    ['utm_medium', lead.attribution.utm_medium || '—'],
-    ['utm_campaign', lead.attribution.utm_campaign || '—'],
-    ['utm_term', lead.attribution.utm_term || '—'],
-    ['utm_content', lead.attribution.utm_content || '—'],
-    ['landing_page', lead.attribution.landing_page || '—'],
-    ['referrer', lead.attribution.referrer || '—'],
-    ['first_touch_at', lead.attribution.first_touch_at || '—'],
-    ['last_touch_at', lead.attribution.last_touch_at || '—'],
-    ['submitted_from', lead.attribution.submitted_from || '—'],
-  ];
-  const coachLine = coach.synced
-    ? `Coach: synced${coach.dealId ? ` (deal ${coach.dealId})` : ''}`
-    : 'Coach: not synced yet — the lead is saved on the site.';
-
-  const text = [
-    `New website lead (${SOURCE_LABEL[lead.form_source]})`,
-    '',
-    ...rows.map(([label, value]) => `${label}: ${value}`),
-    '',
-    'Message:',
-    lead.message || '—',
-    '',
-    'Attribution:',
-    ...attributionRows.map(([label, value]) => `${label}: ${value}`),
-    '',
-    coachLine,
-    coach.dealUrl ? `Deal: ${coach.dealUrl}` : '',
-  ]
-    .filter((line) => line !== '')
-    .join('\n');
-
-  const htmlRows = (items: [string, string][]) =>
-    items
-      .map(
-        ([label, value]) =>
-          `<tr><td style="padding:4px 12px 4px 0;color:#5c534f;vertical-align:top">${escapeHtml(label)}</td><td style="padding:4px 0;color:#1d1517">${escapeHtml(value)}</td></tr>`,
-      )
-      .join('');
-
-  const html = `<!doctype html><html><body style="font-family:Georgia,serif;color:#1d1517;line-height:1.45">
-<p style="font-size:18px;margin:0 0 12px">New website lead · ${escapeHtml(SOURCE_LABEL[lead.form_source])}</p>
-<table style="border-collapse:collapse;font-size:14px">${htmlRows(rows)}</table>
-<p style="margin:16px 0 4px;font-size:13px;letter-spacing:0.06em;text-transform:uppercase;color:#5c534f">Message</p>
-<p style="margin:0;font-size:15px">${escapeHtml(lead.message || '—').replace(/\n/g, '<br>')}</p>
-<p style="margin:16px 0 4px;font-size:13px;letter-spacing:0.06em;text-transform:uppercase;color:#5c534f">Attribution</p>
-<table style="border-collapse:collapse;font-size:14px">${htmlRows(attributionRows)}</table>
-<p style="margin:16px 0 0;font-size:15px">${escapeHtml(coachLine)}${
-    coach.dealUrl ? `<br><a href="${escapeHtml(coach.dealUrl)}">Open the deal in Coach</a>` : ''
-  }</p>
-</body></html>`;
+  if (name) {
+    htmlParts.push(
+      `<p style="margin:0;font-size:26px;line-height:1.25;font-weight:700;">${escapeHtml(name)}</p>`,
+    );
+  }
+  if (company) {
+    htmlParts.push(
+      `<p style="margin:${name ? '4px' : '0'} 0 0;font-size:16px;line-height:1.4;color:#3D3234;">${escapeHtml(company)}</p>`,
+    );
+  }
+  if (phone) {
+    const display = escapeHtml(phone.display);
+    const phoneHtml = phone.href
+      ? `<a href="${escapeHtml(phone.href)}" style="color:#5A2634;text-decoration:underline;">${display}</a>`
+      : display;
+    htmlParts.push(`<p style="margin:18px 0 0;font-size:20px;line-height:1.3;">${phoneHtml}</p>`);
+  }
+  if (email) {
+    htmlParts.push(
+      `<p style="margin:${phone ? '8px' : '18px'} 0 0;font-size:16px;line-height:1.4;"><a href="${escapeHtml(`mailto:${email.replace(/[\r\n]/g, '')}`)}" style="color:#5A2634;text-decoration:underline;">${escapeHtml(email)}</a></p>`,
+    );
+  }
+  if (hasMessage) {
+    htmlParts.push(
+      '<p style="margin:24px 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#6B5D60;">Message</p>',
+      `<p style="margin:0;font-size:16px;line-height:1.55;word-break:break-word;">${escapeHtml(message).replace(/\n/g, '<br>')}</p>`,
+    );
+  }
+  if (details.length) {
+    htmlParts.push('<div style="margin-top:22px;">');
+    details.forEach(([label, value], index) => {
+      htmlParts.push(
+        `<p style="margin:${index === 0 ? '0' : '14px'} 0 0;">` +
+          `<span style="display:block;font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#6B5D60;">${escapeHtml(label)}</span>` +
+          `<span style="display:block;margin-top:2px;font-size:16px;line-height:1.4;word-break:break-word;">${escapeHtml(value)}</span>` +
+          '</p>',
+      );
+    });
+    htmlParts.push('</div>');
+  }
+  htmlParts.push(
+    `<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #E4DCD8;font-size:14px;line-height:1.5;color:#6B5D60;">Submitted: ${escapeHtml(submitted)}<br>Form: ${escapeHtml(formLabel)}</p>`,
+    '</td></tr></table>',
+    '</td></tr></table>',
+    '</body></html>',
+  );
 
   return {
-    subject: `[MAC] NEW Lead — ${SUBJECT_FORM[lead.form_source]}: ${lead.name}`.slice(0, 180),
-    text,
-    html,
+    subject: leadSubject(lead),
+    text: lines.join('\n'),
+    html: htmlParts.join(''),
   };
 }
 
@@ -352,10 +408,8 @@ export async function ingestWebLead(input: unknown, deps: LeadDeps = {}): Promis
     return { status: 503, body: { error: `We couldn't save that just now. ${CALL}` } };
   }
 
-  const base = coachAppBase(env);
-  const link = dealLink(base, coach.dealId, coach.dealUrl);
   try {
-    await notifyLead(lead, env, fetchImpl, { synced: coach.synced, dealId: coach.dealId, dealUrl: link });
+    await notifyLead(lead, env, fetchImpl);
   } catch (err) {
     console.warn(`[leads] ${lead.id} notify failed:`, err instanceof Error ? err.message : 'unknown');
   }
@@ -445,10 +499,10 @@ async function forwardToCoach(
   lead: PersistedWebLead,
   env: LeadEnv,
   fetchImpl: typeof fetch,
-): Promise<{ synced: boolean; dealId: string | null; dealUrl: string | null; error: string | null }> {
+): Promise<{ synced: boolean; dealId: string | null; error: string | null }> {
   const secret = env.COACH_WEB_LEAD_SECRET?.trim();
   if (!secret) {
-    return { synced: false, dealId: null, dealUrl: null, error: 'COACH_WEB_LEAD_SECRET is not set' };
+    return { synced: false, dealId: null, error: 'COACH_WEB_LEAD_SECRET is not set' };
   }
   const url = `${coachAppBase(env)}/api/leads/web`;
   try {
@@ -474,28 +528,21 @@ async function forwardToCoach(
       return {
         synced: false,
         dealId: null,
-        dealUrl: null,
         error: `Coach responded ${res.status}${snippet ? `: ${snippet}` : ''}`.slice(0, 500),
       };
     }
     return {
       synced: true,
       dealId: extractDealId(parsed),
-      dealUrl: extractDealUrl(parsed),
       error: null,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Coach request failed';
-    return { synced: false, dealId: null, dealUrl: null, error: message.slice(0, 500) };
+    return { synced: false, dealId: null, error: message.slice(0, 500) };
   }
 }
 
-async function notifyLead(
-  lead: PersistedWebLead,
-  env: LeadEnv,
-  fetchImpl: typeof fetch,
-  coach: { synced: boolean; dealId: string | null; dealUrl: string | null },
-): Promise<void> {
+async function notifyLead(lead: PersistedWebLead, env: LeadEnv, fetchImpl: typeof fetch): Promise<void> {
   const key = env.RESEND_API_KEY?.trim();
   if (!key) return;
   const from = env.RESEND_FROM_EMAIL?.trim() || 'leads@macont.com';
@@ -503,7 +550,7 @@ async function notifyLead(
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-  const email = buildLeadEmail(lead, coach);
+  const email = buildLeadEmail(lead);
   const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
